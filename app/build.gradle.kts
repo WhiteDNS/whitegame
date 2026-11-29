@@ -71,12 +71,8 @@ android {
             isMinifyEnabled = false
             signingConfig = signingConfigs.findByName("release")
         }
-        // Debug is signed with the release key when it is available so debug and
-        // release builds can replace each other on a test device.
-        debug {
-            signingConfig = signingConfigs.findByName("release")
-                ?: signingConfigs.getByName("debug")
-        }
+        // Debug keeps the default debug key: a debuggable APK signed with the release key
+        // would install over real releases and expose saved private keys through run-as.
     }
 
     compileOptions {
