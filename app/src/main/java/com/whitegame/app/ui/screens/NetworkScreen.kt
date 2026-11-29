@@ -349,7 +349,10 @@ private fun ComparisonRouteCard(row: GamesViewModel.RouteRow) {
 // ---------------------------------------------------------------- games
 
 @Composable
-private fun GamesSection(vm: GamesViewModel = hiltViewModel()) {
+private fun GamesSection(
+    vm: GamesViewModel = hiltViewModel(),
+    connectionVm: ConnectionViewModel = hiltViewModel()
+) {
     val owner = androidx.compose.ui.platform.LocalLifecycleOwner.current
     androidx.compose.runtime.DisposableEffect(owner) {
         val observer = androidx.lifecycle.LifecycleEventObserver { _, event ->
@@ -478,7 +481,9 @@ private fun GamesSection(vm: GamesViewModel = hiltViewModel()) {
                     busy = vm.busyId == g.id,
                     enabled = !vm.comparing,
                     result = vm.results[g.id],
-                    onTest = { vm.compareGame(g) }
+                    onTest = { vm.compareGame(g) },
+                    tracked = connectionVm.pingTarget.name == g.name && connectionVm.pingTarget.hosts == g.hosts,
+                    onTrack = { connectionVm.trackGame(g) }
                 )
             }
             if (unknown.isNotEmpty()) {
@@ -511,7 +516,9 @@ private fun GameCard(
     busy: Boolean,
     enabled: Boolean,
     result: Pair<String, String>?,
-    onTest: () -> Unit
+    onTest: () -> Unit,
+    tracked: Boolean,
+    onTrack: () -> Unit
 ) {
     Column(
         Modifier
@@ -536,7 +543,8 @@ private fun GameCard(
                 }
                 Spacer(Modifier.height(3.dp))
                 Text(
-                    tr("%s · %s · needs %s", tr(game.category), game.regions.joinToString("/"), game.pingNeed),
+                    if (game.regions.isEmpty()) tr("%s · needs %s", tr(game.category), game.pingNeed)
+                    else tr("%s · %s · needs %s", tr(game.category), game.regions.joinToString("/"), game.pingNeed),
                     color = Trace3, style = Type.small, maxLines = 2, overflow = TextOverflow.Ellipsis
                 )
             }
@@ -544,6 +552,14 @@ private fun GameCard(
             SecondaryButton(
                 "Live", onClick = onTest, loading = busy, enabled = enabled,
                 height = 40.dp, modifier = Modifier.width(84.dp)
+            )
+        }
+        if (game.hosts.isNotEmpty()) {
+            Spacer(Modifier.height(Space.sm))
+            SecondaryButton(
+                if (tracked) "Live ping follows this game" else "Follow in match",
+                onClick = onTrack, enabled = !tracked,
+                modifier = Modifier.fillMaxWidth(), height = 40.dp
             )
         }
         if (result != null) {

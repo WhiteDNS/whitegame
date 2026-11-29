@@ -298,6 +298,37 @@ Stop the API before restoring a database. Restore ownership to
 after `wg0`. Restoring an older database also restores its older peer/revocation
 state; review and revoke stale peers before exposing that interface again.
 
+## Host Relay Path (optional UDP relay)
+
+`relay.py` forwards WireGuard or AmneziaWG UDP from a relay host to one tunnel
+endpoint. Run it on a host with a better route to your players than the tunnel
+server has, for example a domestic VPS in front of a foreign exit. Packets stay
+encrypted end to end: the relay holds no keys and only ever contacts the one
+target you give it, and it answers only clients that sent to it, so it cannot be
+used to reach other hosts or to reflect traffic.
+
+It is Python standard-library code (3.10+) and needs no WireGuard tools:
+
+```sh
+sudo install -d /opt/whitegame/server
+sudo install -m 0644 server/relay.py /opt/whitegame/server/relay.py
+printf 'RELAY_LISTEN=0.0.0.0:51820\nRELAY_TARGET=vpn.example.com:51820\n' | sudo tee /etc/whitegame-relay.env
+sudo install -m 0644 server/deploy/whitegame-relay.service /etc/systemd/system/
+sudo systemctl daemon-reload
+sudo systemctl enable --now whitegame-relay
+```
+
+Open the listen port for UDP in the relay host's firewall. Each client gets its
+own upstream socket, forgotten after 180 s of silence (`--idle`); at most 1024
+clients are relayed at once (`--max-clients`). The target name is resolved when
+the service starts, so restart it if the tunnel server's address changes.
+
+In WhiteGame, open a WireGuard or AmneziaWG tunnel, set **Relay** to the relay's
+`host:port`, and use **Test direct vs relay** (standard WireGuard only) to let the
+app pick the faster path. With **Switch on timeout** on, a path that stops
+answering is replaced by the other one before another tunnel is tried. Xray
+links and configs with more than one peer cannot use a relay.
+
 ## Validation
 
 Run the server regression suite from the repository root:

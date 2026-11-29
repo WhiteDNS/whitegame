@@ -59,6 +59,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
 import com.whitegame.app.connection.AwgConfig
+import com.whitegame.app.connection.RelayPath
 import com.whitegame.app.connection.SavedTunnel
 import com.whitegame.app.connection.TunnelKind
 import com.whitegame.app.connection.tunnelConfigFileName
@@ -661,6 +662,11 @@ private fun TunnelEditor(
             }
         }
 
+        if (existing != null && !existing.isXray) {
+            VSpace(Space.lg)
+            RelaySection(existing.id, vm)
+        }
+
         if (kind == TunnelKind.AMNEZIA || existing?.kind == TunnelKind.AMNEZIA) {
             VSpace(Space.lg)
             AmneziaHelp()
@@ -688,6 +694,63 @@ private fun TunnelEditor(
 
         VSpace(LocalNavClearance.current)
     }
+}
+
+/** Host Relay Path: an optional UDP relay (server/relay.py) in front of this tunnel's endpoint. */
+@Composable
+private fun RelaySection(id: String, vm: ConnectionViewModel) {
+    var relay by remember(id) { mutableStateOf(vm.relayOf(id)) }
+    var saved by remember(id) { mutableStateOf(vm.relayOf(id)) }
+    var error by remember(id) { mutableStateOf<String?>(null) }
+    val direct = vm.pathMs(id, RelayPath.DIRECT)
+    val relayed = vm.pathMs(id, RelayPath.RELAY)
+
+    SectionHeader("Relay path", "Optional · a relay you run forwards this tunnel to its server")
+    VSpace(Space.sm)
+    Field(
+        legend = "Relay",
+        value = relay,
+        onValueChange = {
+            relay = it
+            error = null
+        },
+        placeholder = "relay.example.com:51820",
+        mono = true,
+        error = error
+    )
+    VSpace(Space.sm)
+    Row(horizontalArrangement = Arrangement.spacedBy(Space.sm)) {
+        SecondaryButton(
+            "Save relay",
+            onClick = {
+                error = vm.saveRelay(id, relay)
+                if (error == null) saved = relay.trim()
+            },
+            enabled = relay.trim() != saved,
+            modifier = Modifier.weight(1f),
+            height = 44.dp
+        )
+        SecondaryButton(
+            "Test direct vs relay",
+            onClick = { vm.testPaths(id) },
+            enabled = saved.isNotBlank() && relay.trim() == saved,
+            loading = vm.testingPaths,
+            modifier = Modifier.weight(1f),
+            height = 44.dp
+        )
+    }
+    VSpace(Space.sm)
+    Text(
+        when {
+            vm.pathMessage.isNotBlank() -> vm.pathMessage
+            saved.isBlank() -> tr("Run server/relay.py on a host with a better route, then enter its host:port.")
+            else -> tr(
+                "Next connection uses the %s path. If it stops answering and Switch on timeout is on, the other path is tried first.",
+                tr(RelayPath.preferred(direct, relayed))
+            )
+        },
+        color = Trace3, style = Type.small
+    )
 }
 
 /** AmneziaWG's fields are unusual enough to be worth explaining where they are edited. */

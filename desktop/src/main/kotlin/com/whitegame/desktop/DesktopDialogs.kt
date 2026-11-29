@@ -4,6 +4,7 @@ import com.google.zxing.WriterException
 import com.whitegame.app.connection.AwgConfig
 import com.whitegame.app.connection.ConfigException
 import com.whitegame.app.connection.Keys
+import com.whitegame.app.connection.RelayPath
 import com.whitegame.app.connection.encodeTunnelQr
 import com.whitegame.app.connection.tunnelConfigFileName
 import java.awt.BorderLayout
@@ -56,6 +57,26 @@ internal class DesktopDialogs(
                 return
             }
             message(failure.message.orEmpty(), title)
+        }
+    }
+
+    fun editRelay(profile: DesktopProfile, current: String) {
+        val address = style.field(current)
+        val title = tr("Relay for %s", profile.name)
+        val content = style.column(
+            style.paragraph("Run server/relay.py on a host with a better route, then enter its host:port. Leave blank to connect directly.", rows = 3),
+            style.legend("Relay"),
+            address
+        )
+        while (confirm(content, title, "Save")) {
+            val failure = runCatching {
+                if (address.text.isNotBlank()) RelayPath.apply(AwgConfig.parse(profile.config), address.text)
+            }.exceptionOrNull()
+            if (failure == null) {
+                dispatch(DesktopAction.SetRelay(profile.id, address.text.trim()))
+                return
+            }
+            message(tr(failure.message.orEmpty()), title)
         }
     }
 

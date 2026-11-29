@@ -69,6 +69,7 @@ class WhiteGameVpnService : VpnService() {
                 val killSwitch = intent.getBooleanExtra(EXTRA_KILL_SWITCH, false)
                 val dnsOverride = intent.getStringExtra(EXTRA_DNS)
                 val competitive = intent.getBooleanExtra(EXTRA_COMPETITIVE, false)
+                val endpoint = intent.getStringExtra(EXTRA_ENDPOINT)
                 val tunnel = store.find(tunnelId)
                 // Must go foreground before anything can fail: the system kills a service that
                 // was started as foreground and does not post its notification in time.
@@ -78,7 +79,7 @@ class WhiteGameVpnService : VpnService() {
                     return START_NOT_STICKY
                 }
                 connectJob?.cancel()
-                connectJob = scope.launch { bringUp(tunnel, killSwitch, dnsOverride, competitive) }
+                connectJob = scope.launch { bringUp(tunnel, killSwitch, dnsOverride, competitive, endpoint) }
                 // Not sticky: a redelivered null intent carries no tunnel to bring back up.
                 return START_NOT_STICKY
             }
@@ -166,7 +167,9 @@ class WhiteGameVpnService : VpnService() {
         super.onTaskRemoved(rootIntent)
     }
 
-    private suspend fun bringUp(tunnel: SavedTunnel, killSwitch: Boolean, dnsOverride: String?, competitive: Boolean) {
+    private suspend fun bringUp(
+        tunnel: SavedTunnel, killSwitch: Boolean, dnsOverride: String?, competitive: Boolean, endpoint: String?
+    ) {
         lastError = ""
         if (!GoBackend.isAvailable) {
             fail(tr("Tunnel engine unavailable: %s", GoBackend.loadError.ifBlank { tr("libwg-go.so missing") }))
@@ -185,7 +188,8 @@ class WhiteGameVpnService : VpnService() {
         stopReservedRelays()
 
         val config = try {
-            tunnel.parse().let { parsed ->
+            // Host Relay Path: the single peer is reached through the relay instead of directly.
+            tunnel.parse().let { if (endpoint == null) it else RelayPath.apply(it, endpoint) }.let { parsed ->
                 if (!competitive) parsed else parsed.copy(peers = parsed.peers.map { peer ->
                     val current = peer.persistentKeepalive?.substringBefore('-')?.trim()?.toIntOrNull()
                     if (current != null && current in 1..Failover.COMPETITIVE_KEEPALIVE) peer
@@ -377,7 +381,9 @@ class WhiteGameVpnService : VpnService() {
                     updateNotification(
                         name,
                         if (!withRates.hasHandshake) tr("Handshaking…")
-                        else if (withRates.isHealthy) tr("Connected · %s in · %s out", formatBytes(withRates.rxBytes), formatBytes(withRates.txBytes))
+                        // Live ping to the picked game, so it is readable mid-match from the shade.
+                        else TunnelController.liveLine ?: if (withRates.isHealthy)
+                            tr("Connected · %s in · %s out", formatBytes(withRates.rxBytes), formatBytes(withRates.txBytes))
                         // Stale only means nothing has been sent lately; the controller decides
                         // whether the path is actually dead.
                         else tr("Connected · idle")
@@ -515,6 +521,7 @@ class WhiteGameVpnService : VpnService() {
         const val EXTRA_DNS = "dns"
         private const val EXTRA_DNS_FALLBACKS = "dns_fallbacks"
         private const val EXTRA_COMPETITIVE = "competitive"
+        private const val EXTRA_ENDPOINT = "endpoint"
         /** Where the Games tab records the game packages it found on this device. */
         const val GAME_PREFS = "games"
         const val GAME_PACKAGES = "detected_packages"
@@ -543,13 +550,16 @@ class WhiteGameVpnService : VpnService() {
         fun dnsStopIntent(ctx: Context): Intent =
             Intent(ctx, WhiteGameVpnService::class.java).setAction(ACTION_DNS_STOP)
 
-        fun connectIntent(ctx: Context, tunnelId: String, killSwitch: Boolean, dns: String?, competitive: Boolean = false): Intent =
+        fun connectIntent(
+            ctx: Context, tunnelId: String, killSwitch: Boolean, dns: String?, competitive: Boolean = false, endpoint: String? = null
+        ): Intent =
             Intent(ctx, WhiteGameVpnService::class.java).apply {
                 action = ACTION_CONNECT
                 putExtra(EXTRA_TUNNEL_ID, tunnelId)
                 putExtra(EXTRA_KILL_SWITCH, killSwitch)
                 putExtra(EXTRA_DNS, dns)
                 putExtra(EXTRA_COMPETITIVE, competitive)
+                putExtra(EXTRA_ENDPOINT, endpoint)
             }
 
         fun disconnectIntent(ctx: Context): Intent =

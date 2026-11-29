@@ -13,6 +13,9 @@ import com.whitegame.app.connection.AwgConfig
 import com.whitegame.app.connection.ConfigException
 import com.whitegame.app.connection.Keys
 import com.whitegame.app.connection.SavedTunnel
+import com.whitegame.app.connection.PingStats
+import com.whitegame.app.model.GameInfo
+import com.whitegame.app.connection.PingTarget
 import com.whitegame.app.connection.TunnelController
 import com.whitegame.app.connection.TunnelKind
 import com.whitegame.app.connection.TunnelStats
@@ -77,6 +80,16 @@ class ConnectionViewModel @Inject constructor(
         private set
     var competitive by mutableStateOf(false)
         private set
+    var pingTarget by mutableStateOf(PingTarget.DEFAULT)
+        private set
+    var pingStats by mutableStateOf<PingStats?>(null)
+        private set
+    var activePath by mutableStateOf<String?>(null)
+        private set
+    var pathMessage by mutableStateOf("")
+        private set
+    var testingPaths by mutableStateOf(false)
+        private set
 
     // ---- editor / import ----
     var editorMessage by mutableStateOf("")
@@ -132,6 +145,9 @@ class ConnectionViewModel @Inject constructor(
         viewModelScope.launch { tunnel.autoReconnect.collectLatest { autoReconnect = it } }
         viewModelScope.launch { tunnel.failover.collectLatest { failover = it } }
         viewModelScope.launch { tunnel.competitive.collectLatest { competitive = it } }
+        viewModelScope.launch { tunnel.pingTarget.collectLatest { pingTarget = it } }
+        viewModelScope.launch { tunnel.pingStats.collectLatest { pingStats = it } }
+        viewModelScope.launch { tunnel.activePath.collectLatest { activePath = it } }
         viewModelScope.launch { tunnel.preferredDns.collectLatest { preferredDns = it } }
         viewModelScope.launch {
             tunnel.systemDns.collectLatest {
@@ -156,6 +172,38 @@ class ConnectionViewModel @Inject constructor(
     fun updateAutoReconnect(v: Boolean) = tunnel.setAutoReconnect(v)
     fun updateFailover(v: Boolean) = tunnel.setFailover(v)
     fun updateCompetitive(v: Boolean) = tunnel.setCompetitive(v)
+
+    fun trackGame(game: GameInfo) = tunnel.setPingTarget(PingTarget(game.name, game.hosts))
+    fun resetPingTarget() = tunnel.setPingTarget(null)
+
+    fun relayOf(id: String): String = tunnel.relayOf(id).orEmpty()
+    fun pathMs(id: String, path: String): Long? = tunnel.pathMs(id, path)
+
+    /** Saves the relay; returns an error message for the field, or null when saved. */
+    fun saveRelay(id: String, address: String): String? = try {
+        tunnel.setRelay(id, address)
+        pathMessage = ""
+        null
+    } catch (e: Exception) {
+        tr(e.message ?: "Invalid relay")
+    }
+
+    fun testPaths(id: String) {
+        if (testingPaths) return
+        testingPaths = true
+        pathMessage = tr("Testing direct and relay paths…")
+        viewModelScope.launch {
+            pathMessage = try {
+                val (direct, relay) = tunnel.testPaths(id)
+                fun shown(r: Result<Long>) = r.getOrNull()?.let { tr("%s ms", it) } ?: tr("no answer")
+                tr("Direct %s · relay %s", shown(direct), shown(relay))
+            } catch (e: Exception) {
+                tr(e.message ?: "Path test failed")
+            } finally {
+                testingPaths = false
+            }
+        }
+    }
 
     /**
      * Connect the selected tunnel, asking for VPN consent first if needed.

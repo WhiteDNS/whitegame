@@ -24,6 +24,8 @@ import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.whitegame.app.i18n.Language
 import com.whitegame.app.i18n.Tr
+import com.whitegame.app.i18n.tr
+import com.whitegame.app.connection.PingTarget
 import com.whitegame.app.log.EventLog
 import com.whitegame.app.log.LogEntry
 import com.whitegame.app.log.LogLevel
@@ -93,6 +95,25 @@ fun SettingsScreen(vm: ConnectionViewModel = hiltViewModel()) {
                     checked = vm.killSwitch,
                     onCheckedChange = vm::updateKillSwitch
                 )
+            }
+        }
+        item {
+            VSpace(Space.sm)
+            SectionHeader("Live ping", "Shown in the notification while you play")
+        }
+        item {
+            RowGroup {
+                DataRow("Follows", tr(vm.pingTarget.name), valueStyle = Type.body)
+                Hairline()
+                Text(
+                    "Pick your game with Follow in match under Network › Games. The ping samples that game's servers through the tunnel every 2 s.",
+                    color = Trace3, style = Type.small,
+                    modifier = Modifier.padding(horizontal = Space.lg, vertical = 10.dp)
+                )
+                if (vm.pingTarget != PingTarget.DEFAULT) {
+                    Hairline()
+                    DataRow("Reset to Cloudflare", "", onClick = vm::resetPingTarget)
+                }
             }
         }
         item {

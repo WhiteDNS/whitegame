@@ -59,6 +59,18 @@ class TunnelController @Inject constructor(
     private val _latencyMs = MutableStateFlow<Long?>(null)
     val latencyMs: StateFlow<Long?> = _latencyMs.asStateFlow()
 
+    /** The game whose servers the live ping samples, shown in the notification mid-match. */
+    private val _pingTarget = MutableStateFlow(PingTarget.DEFAULT)
+    val pingTarget: StateFlow<PingTarget> = _pingTarget.asStateFlow()
+
+    private val _pingStats = MutableStateFlow<PingStats?>(null)
+    val pingStats: StateFlow<PingStats?> = _pingStats.asStateFlow()
+    private val pingWindow = PingWindow()
+
+    /** Which way the active WireGuard tunnel runs: [RelayPath.DIRECT], [RelayPath.RELAY] or null (no relay set). */
+    private val _activePath = MutableStateFlow<String?>(null)
+    val activePath: StateFlow<String?> = _activePath.asStateFlow()
+
     private val _killSwitch = MutableStateFlow(false)
     val killSwitch: StateFlow<Boolean> = _killSwitch.asStateFlow()
 
@@ -91,6 +103,8 @@ class TunnelController @Inject constructor(
     private var lastTunnelId: String? = null
     /** Tunnels already tried since the user pressed Connect; failover never loops back to them. */
     private val triedIds = mutableSetOf<String>()
+    /** "id|path" pairs already tried; a relayed tunnel gets its other path before another tunnel. */
+    private val triedPaths = mutableSetOf<String>()
     private var reconnectAttempts = 0
     private var userStopped = false
     private var watchdog: Job? = null
@@ -113,6 +127,10 @@ class TunnelController @Inject constructor(
         _autoReconnect.value = prefs.getBoolean("auto_reconnect", true)
         _failover.value = prefs.getBoolean("failover", true)
         _competitive.value = prefs.getBoolean("competitive", false)
+        val targetHosts = prefs.getString("ping_target_hosts", null)?.split('\n')?.filter { it.isNotBlank() }.orEmpty()
+        if (targetHosts.isNotEmpty()) {
+            _pingTarget.value = PingTarget(prefs.getString("ping_target_name", null).orEmpty(), targetHosts)
+        }
         XrayBridge.register(context)
 
         scope.launch {
@@ -231,17 +249,91 @@ class TunnelController @Inject constructor(
      */
     private fun startPingLoop() {
         pingJob?.cancel()
+        pingWindow.clear()
         pingJob = scope.launch {
             while (true) {
+                // One connect per tick to the picked game's own servers, so the number follows
+                // the route the match uses; Xray excludes this app, so there the core's RTT is used.
                 val ms = if (usingXray) XrayBridge.latencyMs
-                else com.whitegame.app.network.NetworkProber.probeTcp("1.1.1.1", 443, 2, 1500).avgMs
+                else com.whitegame.app.network.NetworkProber.probeTcp(_pingTarget.value.hosts.first(), 443, 1, 1500).avgMs
                 _latencyMs.value = ms
+                pingWindow.add(ms)
+                val stats = pingWindow.stats()
+                _pingStats.value = stats
+                liveLine = stats?.let { tr("%s · %s", it.summary(), tr(_pingTarget.value.name)) }
                 // Remembered per tunnel so failover can pick the fastest one next time.
                 val id = _activeTunnel.value?.id
                 if (ms != null && id != null) prefs.edit().putLong(LATENCY_KEY + id, ms).apply()
-                delay(if (usingXray) 2000 else 4000)
+                delay(2000)
             }
         }
+    }
+
+    /** Picks the game the live ping follows; null goes back to [PingTarget.DEFAULT]. */
+    fun setPingTarget(target: PingTarget?) {
+        val next = target?.takeIf { it.hosts.isNotEmpty() } ?: PingTarget.DEFAULT
+        _pingTarget.value = next
+        pingWindow.clear()
+        _pingStats.value = null
+        prefs.edit()
+            .putString("ping_target_name", next.name.takeIf { target != null })
+            .putString("ping_target_hosts", next.hosts.joinToString("\n").takeIf { target != null })
+            .apply()
+    }
+
+    // ---- Host Relay Path ----
+
+    fun relayOf(id: String): String? = prefs.getString(RELAY_KEY + id, null)?.takeIf { it.isNotBlank() }
+
+    /** Saves or clears (blank) the relay of a WireGuard tunnel. @throws ConfigException */
+    fun setRelay(id: String, address: String) {
+        val tunnel = store.find(id) ?: throw ConfigException("That tunnel no longer exists")
+        val edit = prefs.edit().remove(PATH_MS_KEY + id + "|" + RelayPath.DIRECT).remove(PATH_MS_KEY + id + "|" + RelayPath.RELAY)
+        if (address.isBlank()) {
+            edit.remove(RELAY_KEY + id).apply()
+            return
+        }
+        if (tunnel.isXray) throw ConfigException("Xray links cannot use a relay")
+        RelayPath.apply(tunnel.parse(), address)
+        edit.putString(RELAY_KEY + id, RelayPath.normalize(address)).apply()
+    }
+
+    fun pathMs(id: String, path: String): Long? = prefs.getLong(PATH_MS_KEY + id + "|" + path, -1L).takeIf { it >= 0 }
+
+    /**
+     * Measures a WireGuard handshake plus an HTTPS request over each path and remembers both,
+     * so the next connection starts on the faster one. Standard WireGuard only.
+     */
+    suspend fun testPaths(id: String): Pair<Result<Long>, Result<Long>> {
+        val tunnel = store.find(id) ?: throw ConfigException("That tunnel no longer exists")
+        val relay = relayOf(id) ?: throw ConfigException("Set a relay first")
+        if (_state.value != TunnelState.DISCONNECTED && _state.value != TunnelState.FAILED) {
+            throw ConfigException("Disconnect before testing paths")
+        }
+        if (!XrayBridge.isSupported) throw ConfigException(XrayBridge.UNSUPPORTED)
+        val config = tunnel.parse()
+        val direct = config.peers.singleOrNull()?.endpoint ?: throw ConfigException("A relay needs a config with exactly one peer")
+        val results = listOf(RelayPath.DIRECT to direct, RelayPath.RELAY to relay).map { (path, endpoint) ->
+            val result = XrayBridge.delay(context, WireGuardProbe.parsed(config, endpoint))
+            prefs.edit().apply {
+                val ms = result.getOrNull()
+                if (ms != null) putLong(PATH_MS_KEY + id + "|" + path, ms) else remove(PATH_MS_KEY + id + "|" + path)
+            }.apply()
+            result
+        }
+        return results[0] to results[1]
+    }
+
+    /** The path a fresh attempt uses: the faster measured one, else the relay. */
+    private fun preferredPath(id: String): String? {
+        relayOf(id) ?: return null
+        return RelayPath.preferred(pathMs(id, RelayPath.DIRECT), pathMs(id, RelayPath.RELAY))
+    }
+
+    /** The other path of a relayed tunnel, if it has not been tried since Connect. */
+    private fun untriedPath(id: String): String? {
+        val first = preferredPath(id) ?: return null
+        return listOf(first, RelayPath.other(first)).firstOrNull { "$id|$it" !in triedPaths }
     }
 
     private fun latencyOf(id: String): Long? =
@@ -253,6 +345,20 @@ class TunnelController @Inject constructor(
      */
     private fun switchToNext(reason: String): Boolean {
         if (!_failover.value || userStopped) return false
+        val current = lastTunnelId
+        if (current != null && untriedPath(current) != null) {
+            val path = untriedPath(current)
+            EventLog.warn(tr("%s · switching to %s", tr(reason), tr(if (path == RelayPath.RELAY) "relay path" else "direct path")))
+            _state.value = TunnelState.RECONNECTING
+            _status.value = tr("Switching to %s…", tr(if (path == RelayPath.RELAY) "relay path" else "direct path"))
+            restartJob?.cancel()
+            stopPingLoop()
+            restartJob = scope.launch {
+                delay(300)
+                if (!userStopped) startConnection(current)
+            }
+            return true
+        }
         val next = Failover.next(store.tunnels.value.map { it.id }, triedIds, ::latencyOf) ?: return false
         val target = store.find(next) ?: return false
         EventLog.warn(tr("%s · switching to %s", tr(reason), target.name))
@@ -288,6 +394,8 @@ class TunnelController @Inject constructor(
         pingJob?.cancel()
         pingJob = null
         _latencyMs.value = null
+        _pingStats.value = null
+        liveLine = null
     }
 
     fun setKillSwitch(v: Boolean) {
@@ -345,7 +453,7 @@ class TunnelController @Inject constructor(
             restartJob?.cancel()
             restartJob = scope.launch {
                 delay(400)
-                if (!userStopped) startConnection(id)
+                if (!userStopped) startConnection(id, keepPath = true)
             }
         } else if (value == null) {
             stopSystemDns()
@@ -397,10 +505,11 @@ class TunnelController @Inject constructor(
         reconnectAttempts = 0
         userStopped = false
         triedIds.clear()
+        triedPaths.clear()
         startConnection(tunnelId)
     }
 
-    private fun startConnection(tunnelId: String) {
+    private fun startConnection(tunnelId: String, keepPath: Boolean = false) {
         triedIds += tunnelId
         val tunnel = store.find(tunnelId)
         if (tunnel == null) {
@@ -428,6 +537,14 @@ class TunnelController @Inject constructor(
             XrayBridge.disconnect(context, user = false)
         }
         usingXray = tunnel.isXray
+        // Reconnects and DNS changes reuse the last path; a fresh attempt takes the untried or preferred one.
+        val path = when {
+            tunnel.isXray || relayOf(tunnelId) == null -> null
+            keepPath && tunnelId == lastTunnelId && _activePath.value != null -> _activePath.value
+            else -> untriedPath(tunnelId) ?: preferredPath(tunnelId)
+        }
+        if (path != null) triedPaths += "$tunnelId|$path"
+        _activePath.value = path
 
         userStopped = false
         resetTrafficWindow()
@@ -442,7 +559,8 @@ class TunnelController @Inject constructor(
                 XrayBridge.connect(context, tunnel.id, tunnel.name, tunnel.parseXray(), dns)
             } else {
                 val intent = WhiteGameVpnService.connectIntent(
-                    context, tunnelId, _killSwitch.value, _preferredDns.value, _competitive.value
+                    context, tunnelId, _killSwitch.value, _preferredDns.value, _competitive.value,
+                    endpoint = if (path == RelayPath.RELAY) relayOf(tunnelId) else null
                 )
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) context.startForegroundService(intent)
                 else context.startService(intent)
@@ -512,12 +630,19 @@ class TunnelController @Inject constructor(
         _status.value = tr("Reconnecting (%s/%s)…", reconnectAttempts, MAX_RECONNECTS)
         // Back off: a handover that has not settled yet fails every attempt made too early.
         delay(600L * reconnectAttempts)
-        if (!userStopped && _autoReconnect.value) startConnection(id)
+        if (!userStopped && _autoReconnect.value) startConnection(id, keepPath = true)
     }
 
     companion object {
         private const val MAX_RECONNECTS = 3
         private const val LATENCY_KEY = "latency:"
+        private const val RELAY_KEY = "relay:"
+        private const val PATH_MS_KEY = "pathms:"
+
+        /** Live ping for the tunnel notification; read by the service in this process. */
+        @Volatile
+        var liveLine: String? = null
+            private set
 
         /**
          * VpnService.Builder takes IP literals only, and resolving a hostname to check would

@@ -50,6 +50,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
+import com.whitegame.app.connection.RelayPath
 import com.whitegame.app.connection.SavedTunnel
 import com.whitegame.app.connection.WhiteGameVpnService
 import com.whitegame.app.model.TunnelState
@@ -309,6 +310,18 @@ private fun StateInstrument(
                     )
                 }
             }
+        }
+        if (state == TunnelState.CONNECTED) {
+            VSpace(4.dp)
+            // Which servers the number follows, and how steady it is.
+            Text(
+                listOfNotNull(
+                    tr(vm.pingTarget.name),
+                    vm.pingStats?.let { tr("±%s ms · %s%% loss", it.jitterMs, it.lossPct) },
+                    vm.activePath?.let { tr(if (it == RelayPath.RELAY) "via relay" else "direct path") }
+                ).joinToString(" · "),
+                color = Trace2, style = Type.small, maxLines = 1, overflow = TextOverflow.Ellipsis
+            )
         }
 
         VSpace(Space.md)

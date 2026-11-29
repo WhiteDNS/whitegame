@@ -11,7 +11,8 @@ kotlin {
         kotlin.srcDir("../app/src/main/java")
         kotlin.include(
             "com/whitegame/desktop/**", "com/whitegame/app/network/RouteTlsPlatform.kt", "com/whitegame/app/i18n/**",
-            "com/whitegame/app/log/**", "com/whitegame/app/connection/Failover.kt"
+            "com/whitegame/app/log/**", "com/whitegame/app/connection/Failover.kt",
+            "com/whitegame/app/connection/LivePing.kt", "com/whitegame/app/connection/RelayPath.kt"
         )
         kotlin.include(
             listOf(

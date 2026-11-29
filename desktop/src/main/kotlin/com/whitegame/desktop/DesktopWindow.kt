@@ -176,8 +176,11 @@ internal class DesktopWindow(private val actions: DesktopActions) : JFrame("Whit
             sessionView?.invoke(state)
         }
         val feedbackChanged = view.showFeedback(state.busy, state.notice)
+        // The taskbar shows the live ping, so it is readable mid-match without switching windows.
+        val windowTitle = state.pingStats?.takeIf { state.phase == DesktopPhase.CONNECTED }
+            ?.let { tr("WhiteGame · %s", it.summary()) } ?: tr("WhiteGame")
+        if (title != windowTitle) title = windowTitle
         if (replaceBody || rebuildChrome || feedbackChanged || scrollPosition != null) {
-            title = tr("WhiteGame")
             style.orient(view.shell)
             validate()
             if (view.pane.verticalScrollBar.value != oldPosition) view.pane.verticalScrollBar.value = oldPosition
@@ -254,15 +257,16 @@ internal class DesktopWindow(private val actions: DesktopActions) : JFrame("Whit
         return shared + when (page) {
             DesktopPage.CONNECT -> listOf(
                 state.profiles, state.selectedId, state.activeId, state.phase, state.connectionMessage,
-                state.preferredDns, state.recoveryRequired, state.optimizer, state.suggestedDns
+                state.preferredDns, state.recoveryRequired, state.optimizer, state.suggestedDns,
+                state.pingTarget, state.activePath
             )
             DesktopPage.TUNNELS -> listOf(
                 state.profiles, state.selectedId, state.activeId, state.phase, state.endpointTests,
-                state.subscription, state.subscriptionUrl
+                state.subscription, state.subscriptionUrl, state.relays
             )
             DesktopPage.NETWORK -> listOf(networkTab) + when (networkTab) {
                 DesktopNetworkTab.DNS -> listOf(state.resolvers, state.dns, state.preferredDns)
-                DesktopNetworkTab.GAMES -> listOf(state.games, state.gamesScanned, state.gameTests, state.catalogUrl)
+                DesktopNetworkTab.GAMES -> listOf(state.games, state.gamesScanned, state.gameTests, state.catalogUrl, state.pingTarget)
             }
             DesktopPage.SETTINGS -> listOf(
                 state.autoReconnect, state.killSwitch, state.failover, state.competitive,

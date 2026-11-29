@@ -214,6 +214,7 @@ internal val PERSIAN_ANDROID: Map<String, String> = mapOf(
     "Check Google Play" to "بررسی در Google Play",
     "Installed" to "نصب‌شده",
     "%s · %s · needs %s" to "%s · %s · نیاز: %s",
+    "%s · needs %s" to "%s · نیاز: %s",
     "Playable" to "قابل بازی",
     "High ping" to "پینگ بالا",
 

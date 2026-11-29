@@ -11,6 +11,7 @@ import javax.swing.JPanel
 import javax.swing.JTextField
 import javax.swing.SwingUtilities
 import com.whitegame.app.i18n.tr
+import com.whitegame.app.connection.RelayPath
 import com.whitegame.app.log.EventLog
 import com.whitegame.app.log.LogLevel
 
@@ -56,6 +57,7 @@ internal class DesktopPages(
             )
         }
         val traceLegend = ui.legend("Latency")
+        val live = ui.label("", ui.small, ui.trace2)
         var previousSamples: List<Double?>? = null
         val trace = ui.latencyTrace { previousSamples.orEmpty() }
         val session = JPanel(BorderLayout()).apply { isOpaque = false }
@@ -70,6 +72,11 @@ internal class DesktopPages(
                     tr("MIN %s · AVG %s · MAX %s", metric(measured.minOrNull(), "ms"), metric(measured.average(), "ms"), metric(measured.maxOrNull(), "ms"))
                 trace.repaint()
             }
+            live.text = listOfNotNull(
+                tr(state.pingTarget),
+                state.pingStats?.let { tr("±%s ms · %s%% loss", it.jitterMs, it.lossPct) },
+                state.activePath?.let { tr(if (it == RelayPath.RELAY) "via relay" else "direct path") }
+            ).joinToString(" · ")
             val counters = state.session.ifEmpty {
                 listOf(
                     DesktopField("Handshake", "None yet"),
@@ -93,7 +100,8 @@ internal class DesktopPages(
             ui.legend("•  " + tr(model.phase.label), stateTrace),
             connectionTitle,
             trace,
-            traceLegend
+            traceLegend,
+            *listOfNotNull(live.takeIf { ready }).toTypedArray()
         ), glass = true)
 
         val connectAction = when {
@@ -236,17 +244,33 @@ internal class DesktopPages(
             ui.button("Edit", enabled = idle && !active) { dialogs.editProfile(profile) },
             ui.button("Delete", enabled = idle && !active) { dialogs.deleteProfile(profile) }
         )
-        val export = if (!profile.kind.equals("Xray", ignoreCase = true)) {
+        val xray = profile.kind.equals("Xray", ignoreCase = true)
+        val export = if (!xray) {
             ui.button("Export config") { dialogs.export(profile) }
         } else ui.button("Copy config") { dialogs.copy(profile.config) }
         val routing = if (profile.fullTunnel) "All traffic" else "Split by AllowedIPs"
-        return ui.box(ui.column(
+        val relay = model.relays[profile.id]
+        val relayRow = if (xray) null else ui.column(
+            ui.label(relay?.let {
+                tr("Relay %s · next connection: %s", it.address, tr(it.preferred))
+            } ?: tr("No relay · connects directly"), ui.small, ui.trace2),
+            ui.grid(*listOfNotNull(
+                ui.button(if (relay == null) "Add relay" else "Edit relay", enabled = idle && !active) {
+                    dialogs.editRelay(profile, relay?.address.orEmpty())
+                },
+                relay?.let {
+                    ui.button("Test direct vs relay", enabled = canTestProfiles) { dispatch(DesktopAction.TestPaths(profile.id)) }
+                }
+            ).toTypedArray()),
+            gap = DesktopSpace.xs
+        )
+        return ui.box(ui.column(*listOfNotNull(
             header,
             ui.label("${profile.kind} · ${tr(routing)}", ui.small, ui.trace3),
             ui.grid(*actions.toTypedArray()),
             export,
-            gap = DesktopSpace.sm
-        ))
+            relayRow
+        ).toTypedArray(), gap = DesktopSpace.sm))
     }
 
     fun network(tab: DesktopNetworkTab): JComponent = when (tab) {
@@ -342,7 +366,13 @@ internal class DesktopPages(
             if (game.canTest) ui.grid(
                 ui.button("Test latency", enabled = idle) { dispatch(DesktopAction.TestGame(game.id)) },
                 ui.button("Compare routes", enabled = idle) { dispatch(DesktopAction.CompareGame(game.id)) }
-            ) else ui.label("No catalog test endpoint", ui.small, ui.trace2)
+            ) else ui.label("No catalog test endpoint", ui.small, ui.trace2),
+            *listOfNotNull(game.canTest.takeIf { it }?.let {
+                val following = model.pingTarget == game.title
+                ui.button(if (following) "Live ping follows this game" else "Follow in match", enabled = !following) {
+                    dispatch(DesktopAction.FollowGame(game.id))
+                }
+            }).toTypedArray()
         )
         return ui.box(group)
     }

@@ -6,6 +6,9 @@ import com.whitegame.app.i18n.Tr
 import com.whitegame.app.i18n.tr
 import com.whitegame.app.connection.ConfigException
 import com.whitegame.app.connection.Failover
+import com.whitegame.app.connection.PingTarget
+import com.whitegame.app.connection.PingWindow
+import com.whitegame.app.connection.RelayPath
 import com.whitegame.app.log.EventLog
 import com.whitegame.app.connection.EnrollmentKey
 import com.whitegame.app.connection.HostedProvisioning
@@ -66,12 +69,14 @@ internal class DesktopController(
         catalogUrl = store.string("catalogUrl")
     )
     private var lastAnswerAt = 0L
+    private val pingWindow = PingWindow()
     private var latencySavedAt = 0L
 
     fun show() {
         update { copy(selectedId = profiles.firstOrNull { it.id == store.string("selectedId") }?.id ?: profiles.firstOrNull()?.id) }
         window.isVisible = true
         scope.launch { EventLog.entries.collect { entries -> update { copy(log = entries) } } }
+        update { copy(relays = readRelays(profiles)) }
         run("Reading device information…") {
             refreshSession()
             inspect()
@@ -159,6 +164,13 @@ internal class DesktopController(
                     if (state.phase.isLive) notice("Competitive mode applies on the next connection.")
                 }
                 DesktopAction.ClearLog -> EventLog.clear()
+                is DesktopAction.FollowGame -> {
+                    store.put("pingTargetGame" to action.id)
+                    pingWindow.clear()
+                    update { copy(pingTarget = pingTarget().name, pingStats = null) }
+                }
+                is DesktopAction.SetRelay -> setRelay(action.id, action.address)
+                is DesktopAction.TestPaths -> run("Testing direct and relay paths…") { testPaths(action.id) }
                 DesktopAction.AnalyzeNetwork -> run("Analyzing the network…") { analyzeNetwork() }
                 is DesktopAction.TestDns -> run("Measuring DNS…") { testDns(action) }
                 is DesktopAction.SaveDnsResolver -> saveDnsResolver(action)
@@ -248,21 +260,37 @@ internal class DesktopController(
     }
 
     /** Connects [first]; when it fails and failover is on, tries each other saved tunnel once, fastest first. */
-    private suspend fun connect(first: DesktopProfile, alreadyTried: Set<String> = emptySet()) {
+    /**
+     * Connects [first]; when it fails and failover is on, a relayed tunnel first gets its other
+     * path, then each other saved tunnel is tried once, fastest first.
+     */
+    private suspend fun connect(
+        first: DesktopProfile,
+        alreadyTried: Set<String> = emptySet(),
+        triedPaths: MutableSet<String> = mutableSetOf()
+    ) {
         val tried = alreadyTried.toMutableSet()
         var profile = first
+        var path = untriedPath(profile, triedPaths)
         while (true) {
             tried += profile.id
+            path?.let { triedPaths += profile.id + "|" + it }
             try {
-                connectOnce(profile)
+                connectOnce(profile, path)
                 EventLog.info(tr("Connected · %s", profile.name))
                 return
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                val next = nextProfile(tried).takeIf {
-                    state.failover && state.phase == DesktopPhase.FAILED && !state.recoveryRequired
+                val canSwitch = state.failover && state.phase == DesktopPhase.FAILED && !state.recoveryRequired
+                val otherPath = untriedPath(profile, triedPaths)?.takeIf { canSwitch }
+                if (otherPath != null) {
+                    EventLog.warn(tr("%s · switching to %s", e.message ?: profile.name, pathName(otherPath)))
+                    progress(tr("Switching to %s…", pathName(otherPath)))
+                    path = otherPath
+                    continue
                 }
+                val next = nextProfile(tried).takeIf { canSwitch }
                 if (next == null) {
                     EventLog.error(e.message ?: tr("Could not start tunnel."))
                     throw e
@@ -271,8 +299,64 @@ internal class DesktopController(
                 progress(tr("Switching to %s…", next.name))
                 update { copy(selectedId = next.id) }
                 profile = next
+                path = untriedPath(profile, triedPaths)
             }
         }
+    }
+
+    private fun pathName(path: String) = tr(if (path == RelayPath.RELAY) "relay path" else "direct path")
+
+    /** The relayed tunnel's preferred path, else its other one, skipping paths already tried. */
+    private fun untriedPath(profile: DesktopProfile, tried: Set<String>): String? {
+        val relay = state.relays[profile.id] ?: return null
+        return listOf(relay.preferred, RelayPath.other(relay.preferred)).firstOrNull { profile.id + "|" + it !in tried }
+    }
+
+    private fun readRelays(profiles: List<DesktopProfile>): Map<String, DesktopRelay> = profiles.mapNotNull { profile ->
+        val address = store.string(RELAY_KEY + profile.id).ifBlank { null } ?: return@mapNotNull null
+        fun ms(path: String) = store.string(PATH_MS_KEY + profile.id + "|" + path).toLongOrNull()
+        profile.id to DesktopRelay(address, ms(RelayPath.DIRECT), ms(RelayPath.RELAY))
+    }.toMap()
+
+    private fun setRelay(id: String, address: String) {
+        val profile = state.profiles.firstOrNull { it.id == id } ?: return
+        if (address.isNotBlank()) {
+            require(profile.kind != "Xray") { "Xray links cannot use a relay" }
+            RelayPath.apply(AwgConfig.parse(profile.config), address)
+        }
+        store.put(
+            RELAY_KEY + id to RelayPath.takeIf { address.isNotBlank() }?.normalize(address),
+            PATH_MS_KEY + id + "|" + RelayPath.DIRECT to null,
+            PATH_MS_KEY + id + "|" + RelayPath.RELAY to null
+        )
+        update { copy(relays = readRelays(profiles)) }
+        notice(if (address.isBlank()) tr("Relay removed from %s.", profile.name) else tr("Relay saved for %s.", profile.name))
+    }
+
+    /** Handshake plus HTTPS over each path, so the next connection starts on the faster one. */
+    private suspend fun testPaths(id: String) {
+        disconnectedForTest()
+        val profile = state.profiles.firstOrNull { it.id == id } ?: return
+        val relay = state.relays[id] ?: throw ConfigException("Set a relay first")
+        val direct = AwgConfig.parse(profile.config).peers.singleOrNull()?.endpoint
+            ?: throw ConfigException("A relay needs a config with exactly one peer")
+        val results = DesktopProbes.endpoints(profile.config, direct + "\n" + relay.address) { index, total, _ ->
+            progress(tr("Testing path %s/%s…", index, total))
+        }
+        fun ms(endpoint: String) = results.firstOrNull { it.endpoint == endpoint }?.ms
+        store.put(
+            PATH_MS_KEY + id + "|" + RelayPath.DIRECT to ms(direct),
+            PATH_MS_KEY + id + "|" + RelayPath.RELAY to ms(relay.address)
+        )
+        update { copy(relays = readRelays(profiles)) }
+        fun shown(value: Long?) = value?.let { tr("%s ms", it) } ?: tr("no answer")
+        notice(tr("Direct %s · relay %s", shown(ms(direct)), shown(ms(relay.address))))
+    }
+
+    /** The game the live ping follows, from the catalog; Cloudflare until one is picked. */
+    private fun pingTarget(): PingTarget {
+        val game = catalog.firstOrNull { it.id == store.string("pingTargetGame") && it.hosts.isNotEmpty() }
+        return game?.let { PingTarget(it.title, it.hosts) } ?: PingTarget.DEFAULT
     }
 
     private fun nextProfile(tried: Set<String>): DesktopProfile? {
@@ -298,14 +382,19 @@ internal class DesktopController(
         return (listOf(primary) + fallbacks).distinct().take(3)
     }
 
-    private suspend fun connectOnce(profile: DesktopProfile) {
+    private suspend fun connectOnce(profile: DesktopProfile, path: String?) {
         val previousId = state.activeId
         update { copy(phase = DesktopPhase.CONNECTING, activeId = profile.id, connectionMessage = "Waiting for the system…") }
         try {
             val dns = dnsServers(state.preferredDns)
             val killSwitch = state.killSwitch
             val reconnect = state.autoReconnect
-            val config = tunedConfig(profile)
+            val relay = state.relays[profile.id]?.address?.takeIf { path == RelayPath.RELAY }
+            val config = tunedConfig(profile).let { text ->
+                if (relay == null) text else RelayPath.apply(AwgConfig.parse(text), relay).toConfText()
+            }
+            pingWindow.clear()
+            update { copy(activePath = path, pingStats = null) }
             withContext(Dispatchers.IO) { tunnels.connect(profile.name, config, killSwitch, reconnect, dns) }
             lastAnswerAt = System.currentTimeMillis()
             update { copy(connectionSince = System.currentTimeMillis(), latencyHistory = emptyList()) }
@@ -328,16 +417,21 @@ internal class DesktopController(
     private suspend fun refreshSession(samplePing: Boolean = false) {
         val activeId = state.activeId
         val sample = samplePing && state.profiles.any { it.id == activeId && it.fullTunnel }
+        val target = pingTarget()
         val result = withContext(Dispatchers.IO) {
             runCatching {
                 val status = tunnels.status()
-                val ping = if (sample && status.connected) RouteProbe.probe("speed.cloudflare.com").ms?.toDouble() else null
+                val ping = if (sample && status.connected) RouteProbe.probe(target.hosts.first()).ms?.toDouble() else null
                 status to ping
             }.getOrNull()
         } ?: return
         if (samplePing && (state.activeId != activeId || applyingNetwork)) return
         val (status, ping) = result
         if (samplePing && activeId != null) watchPath(activeId, status, ping, sample)
+        if (sample && status.connected) {
+            pingWindow.add(ping?.toLong())
+            update { copy(pingTarget = target.name, pingStats = pingWindow.stats()) }
+        }
         val nextPhase = when (status.phase) {
             "starting" -> DesktopPhase.RECONNECTING
             "failed", "recovery" -> DesktopPhase.FAILED
@@ -381,6 +475,19 @@ internal class DesktopController(
             else -> return
         }
         if (!state.failover || operation?.isActive == true) return
+        val dead = state.profiles.firstOrNull { it.id == activeId }
+        val current = state.activePath
+        if (dead != null && current != null) {
+            // A relayed tunnel switches path before giving up on the tunnel itself.
+            val other = RelayPath.other(current)
+            EventLog.warn(tr("%s · switching to %s", reason, pathName(other)))
+            lastAnswerAt = now
+            run(tr("Switching to %s…", pathName(other)), networkChange = true) {
+                withContext(Dispatchers.IO) { tunnels.disconnect() }
+                connect(dead, triedPaths = mutableSetOf(activeId + "|" + current))
+            }
+            return
+        }
         val next = nextProfile(setOf(activeId)) ?: return EventLog.error(reason)
         EventLog.warn(tr("%s · switching to %s", reason, next.name))
         lastAnswerAt = now
@@ -505,7 +612,8 @@ internal class DesktopController(
     }
 
     private fun presentGames() = update {
-        copy(games = WindowsCatalog.presentGames(catalog, installed.orEmpty()), gamesScanned = installed != null)
+        copy(games = WindowsCatalog.presentGames(catalog, installed.orEmpty()), gamesScanned = installed != null,
+            pingTarget = pingTarget().name)
     }
 
     private suspend fun testGame(id: String, compare: Boolean) {
@@ -697,6 +805,8 @@ internal class DesktopController(
 
     private companion object {
         const val LATENCY_KEY = "latency:"
+        const val RELAY_KEY = "relay:"
+        const val PATH_MS_KEY = "pathms:"
         // WireGuard drops a session whose last handshake is older than 180 s.
         const val STALE_HANDSHAKE_SECONDS = 180L
     }

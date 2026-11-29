@@ -2,6 +2,8 @@ package com.whitegame.desktop
 
 import com.whitegame.app.i18n.Language
 import com.whitegame.app.i18n.Tr
+import com.whitegame.app.connection.PingStats
+import com.whitegame.app.connection.RelayPath
 import com.whitegame.app.log.LogEntry
 import java.text.NumberFormat
 
@@ -28,6 +30,9 @@ internal sealed interface DesktopAction {
     data class Failover(val enabled: Boolean) : DesktopAction
     data class Competitive(val enabled: Boolean) : DesktopAction
     data object ClearLog : DesktopAction
+    data class FollowGame(val id: String?) : DesktopAction
+    data class SetRelay(val id: String, val address: String) : DesktopAction
+    data class TestPaths(val id: String) : DesktopAction
     data object AnalyzeNetwork : DesktopAction
     data class TestDns(val extraResolvers: String = "", val resolverId: String? = null) : DesktopAction
     data class SaveDnsResolver(val name: String, val address: String, val id: String? = null) : DesktopAction
@@ -61,6 +66,11 @@ internal enum class DesktopPhase(val label: String) {
 }
 
 internal data class DesktopField(val label: String, val value: String)
+
+/** A tunnel's Host Relay Path: the relay address and the measured round trip of each path. */
+internal data class DesktopRelay(val address: String, val directMs: Long? = null, val relayMs: Long? = null) {
+    val preferred: String get() = RelayPath.preferred(directMs, relayMs)
+}
 
 internal data class DesktopProfile(
     val id: String,
@@ -121,6 +131,10 @@ internal data class DesktopState(
     val failover: Boolean = true,
     val competitive: Boolean = false,
     val log: List<LogEntry> = emptyList(),
+    val pingTarget: String = "Cloudflare",
+    val pingStats: PingStats? = null,
+    val relays: Map<String, DesktopRelay> = emptyMap(),
+    val activePath: String? = null,
     val preferredDns: String? = null,
     val optimizer: DesktopMeasurement? = null,
     val suggestedDns: DesktopMeasurement? = null,
