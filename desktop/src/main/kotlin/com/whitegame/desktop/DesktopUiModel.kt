@@ -4,6 +4,7 @@ import com.whitegame.app.i18n.Language
 import com.whitegame.app.i18n.Tr
 import com.whitegame.app.connection.PingStats
 import com.whitegame.app.connection.RelayPath
+import com.whitegame.app.connection.ShareInfo
 import com.whitegame.app.log.LogEntry
 import java.text.NumberFormat
 
@@ -35,6 +36,8 @@ internal sealed interface DesktopAction {
     data class TestPaths(val id: String) : DesktopAction
     data class ShareThrough(val adapter: String?) : DesktopAction
     data object RefreshShareAdapters : DesktopAction
+    data object CheckPublicIp : DesktopAction
+    data class LanProxy(val enabled: Boolean) : DesktopAction
     data object AnalyzeNetwork : DesktopAction
     data class TestDns(val extraResolvers: String = "", val resolverId: String? = null) : DesktopAction
     data class SaveDnsResolver(val name: String, val address: String, val id: String? = null) : DesktopAction
@@ -140,6 +143,10 @@ internal data class DesktopState(
     val shareAdapter: String? = null,
     val shareAdapters: List<DesktopField> = emptyList(),
     val shareStatus: String? = null,
+    /** Last public IP seen by Cloudflare, for DNS services that only answer registered IPs. */
+    val publicIp: String? = null,
+    val lanProxy: Boolean = false,
+    val lanProxyInfo: ShareInfo? = null,
     val preferredDns: String? = null,
     val optimizer: DesktopMeasurement? = null,
     val suggestedDns: DesktopMeasurement? = null,

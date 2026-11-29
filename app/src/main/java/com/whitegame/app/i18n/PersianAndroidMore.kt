@@ -278,6 +278,21 @@ internal val PERSIAN_ANDROID_MORE: Map<String, String> = mapOf(
         "server/relay.py را روی سروری با مسیر بهتر اجرا کنید، سپس host:port آن را وارد کنید.",
     "Run server/relay.py on a host with a better route, then enter its host:port. Leave blank to connect directly." to
         "server/relay.py را روی سروری با مسیر بهتر اجرا کنید، سپس host:port آن را وارد کنید. برای اتصال مستقیم خالی بگذارید.",
+    "Primary and secondary DNS" to "DNS اصلی و دوم",
+    "Apply DNS" to "اعمال DNS",
+    "Enter one to three resolver IPs separated by commas." to "یک تا سه IP سرور DNS را با ویرگول جدا کنید.",
+    "Public IP" to "IP عمومی",
+    "Check public IP" to "بررسی IP عمومی",
+    "Copy IP" to "کپی IP",
+    "Checking your public IP…" to "در حال بررسی IP عمومی شما…",
+    "Could not check your public IP: %s" to "بررسی IP عمومی ممکن نشد: %s",
+    "Cloudflare did not report an IP address" to "Cloudflare آدرس IP را گزارش نکرد",
+    "Some DNS services only answer IPs you register with them. While a tunnel is connected this is the tunnel's exit IP." to
+        "بعضی سرویس‌های DNS فقط به IPهایی پاسخ می‌دهند که در آن‌ها ثبت کرده‌اید. وقتی تونل وصل است، این IP خروجی تونل است.",
+    "LAN proxy for PlayStation and PCs" to "پراکسی شبکه محلی برای پلی‌استیشن و رایانه‌ها",
+    "Starts when a tunnel connects." to "با وصل شدن تونل شروع می‌شود.",
+    "An HTTP proxy only devices on your local network can use. Set it on the PlayStation or another PC; Windows may ask to allow WhiteGame through the firewall. TCP only: game traffic over UDP needs the sharing above." to
+        "یک پراکسی HTTP که فقط دستگاه‌های شبکه محلی شما می‌توانند از آن استفاده کنند. آن را روی پلی‌استیشن یا رایانه دیگر تنظیم کنید؛ ممکن است ویندوز برای عبور WhiteGame از فایروال اجازه بخواهد. فقط TCP: ترافیک UDP بازی به اشتراک‌گذاری بالا نیاز دارد.",
     "Ignore battery restrictions" to "نادیده گرفتن محدودیت باتری",
     "Stops Android from pausing the tunnel, live ping and console sharing when the screen is off" to
         "نمی‌گذارد اندروید هنگام خاموش بودن صفحه، تونل، پینگ زنده و اشتراک با کنسول را متوقف کند",

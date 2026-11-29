@@ -30,6 +30,7 @@ import com.whitegame.app.model.RecommendedDns
 import com.whitegame.app.model.SubNode
 import com.whitegame.app.model.TunnelState
 import com.whitegame.app.network.NetworkProber
+import com.whitegame.app.network.PublicIp
 import com.whitegame.app.xray.XrayBridge
 import com.whitegame.app.xray.XrayConfig
 import dagger.hilt.android.lifecycle.HiltViewModel
@@ -84,6 +85,10 @@ class ConnectionViewModel @Inject constructor(
     var pingTarget by mutableStateOf(PingTarget.DEFAULT)
         private set
     var share by mutableStateOf(false)
+        private set
+    var publicIp by mutableStateOf<String?>(null)
+        private set
+    var checkingIp by mutableStateOf(false)
         private set
     var shareInfo by mutableStateOf<ShareInfo?>(null)
         private set
@@ -183,6 +188,20 @@ class ConnectionViewModel @Inject constructor(
     fun trackGame(game: GameInfo) = tunnel.setPingTarget(PingTarget(game.name, game.hosts))
     fun resetPingTarget() = tunnel.setPingTarget(null)
     fun updateShare(v: Boolean) = tunnel.setShare(v)
+
+    fun checkPublicIp() {
+        if (checkingIp) return
+        checkingIp = true
+        viewModelScope.launch {
+            try {
+                publicIp = withContext(Dispatchers.IO) { PublicIp.lookup() }
+            } catch (e: Exception) {
+                dnsMessage = tr("Could not check your public IP: %s", tr(e.message ?: e.javaClass.simpleName))
+            } finally {
+                checkingIp = false
+            }
+        }
+    }
 
     fun relayOf(id: String): String = tunnel.relayOf(id).orEmpty()
     fun pathMs(id: String, path: String): Long? = tunnel.pathMs(id, path)

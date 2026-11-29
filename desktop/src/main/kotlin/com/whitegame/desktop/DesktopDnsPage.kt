@@ -17,7 +17,7 @@ internal fun desktopDnsPage(
     dispatch: (DesktopAction) -> Unit
 ): JComponent {
     val idle = model.busy == null
-    val appliedIp = model.preferredDns?.let(::normalizedDnsAddress)
+    val appliedIp = dnsAddressList(model.preferredDns)?.firstOrNull()
     val reports = model.dns.associateBy { normalizedDnsAddress(it.endpoint) ?: it.id }
     val catalogIps = model.resolvers.map(DesktopDnsResolver::addressKey).toSet()
     val historical = model.dns.mapNotNull(DesktopMeasurement::savedDnsResolver)
@@ -162,16 +162,35 @@ internal fun desktopDnsPage(
         filterProviders()
     }
     filterProviders()
-    val summary = model.resolvers.firstOrNull { it.addressKey == appliedIp }?.address
+    val chosen = dnsAddressList(model.preferredDns).orEmpty()
+    val summary = model.resolvers.firstOrNull { chosen.size == 1 && it.addressKey == appliedIp }?.address
         ?: model.preferredDns ?: "System DNS"
     val responded = reports.values.count { it.latencyMs != null }
+    val manualDns = ui.field(drafts.manualDns.ifEmpty { model.preferredDns.orEmpty() }).apply {
+        name = "manual-dns"
+        toolTipText = "1.1.1.1, 8.8.8.8"
+        onEdit { drafts.manualDns = it }
+        isEnabled = idle
+    }
     val controls = ui.column(
         ui.section("DNS resolvers", "Measure IPv4 and IPv6 resolver response times"),
         ui.box(ui.column(
             ui.dataRow("DNS override", summary),
-            ui.button("Restore system DNS", enabled = idle && model.preferredDns != null) {
-                dispatch(DesktopAction.ApplyDns(null))
-            }
+            ui.legend("Primary and secondary DNS"),
+            manualDns,
+            ui.grid(
+                ui.button("Apply DNS", primary = true, enabled = idle) { dispatch(DesktopAction.ApplyDns(manualDns.text)) },
+                ui.button("Restore system DNS", enabled = idle && model.preferredDns != null) {
+                    dispatch(DesktopAction.ApplyDns(null))
+                }
+            ),
+            ui.hairline(),
+            ui.dataRow("Public IP", model.publicIp ?: "—"),
+            ui.grid(
+                ui.button("Check public IP", enabled = idle) { dispatch(DesktopAction.CheckPublicIp) },
+                ui.button("Copy IP", enabled = model.publicIp != null) { model.publicIp?.let(dialogs::copy) }
+            ),
+            ui.resultText("Some DNS services only answer IPs you register with them. While a tunnel is connected this is the tunnel's exit IP.")
         )),
         ui.grid(
             ui.button("Test all resolvers", primary = true, enabled = idle && model.resolvers.isNotEmpty()) {

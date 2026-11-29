@@ -10,6 +10,9 @@ import com.whitegame.app.connection.PingTarget
 import com.whitegame.app.connection.PingWindow
 import com.whitegame.app.connection.RelayPath
 import com.whitegame.app.log.EventLog
+import com.whitegame.app.network.ConsoleProxy
+import com.whitegame.app.network.PublicIp
+import com.whitegame.app.connection.ShareInfo
 import com.whitegame.app.connection.EnrollmentKey
 import com.whitegame.app.connection.HostedProvisioning
 import com.whitegame.app.connection.Keys
@@ -64,12 +67,14 @@ internal class DesktopController(
         failover = store.flag("failover", true),
         competitive = store.flag("competitive", false),
         shareAdapter = store.string("shareAdapter").ifBlank { null },
+        lanProxy = store.flag("lanProxy", false),
         preferredDns = store.string("preferredDns").ifBlank { null },
         resolvers = bundledResolvers + store.dnsResolvers,
         subscriptionUrl = store.string("subscriptionUrl"),
         catalogUrl = store.string("catalogUrl")
     )
     private var lastAnswerAt = 0L
+    private var proxy: ConsoleProxy? = null
     private val pingWindow = PingWindow()
     private var latencySavedAt = 0L
 
@@ -177,6 +182,14 @@ internal class DesktopController(
                     if (state.phase.isLive) notice("Console sharing changes apply on the next connection.")
                 }
                 DesktopAction.RefreshShareAdapters -> scope.launch { loadShareAdapters() }
+                is DesktopAction.LanProxy -> {
+                    preference("lanProxy", action.enabled) { copy(lanProxy = action.enabled) }
+                    syncProxy()
+                }
+                DesktopAction.CheckPublicIp -> run("Checking your public IP…") {
+                    val ip = withContext(Dispatchers.IO) { PublicIp.lookup() }
+                    update { copy(publicIp = ip) }
+                }
                 is DesktopAction.TestPaths -> run("Testing direct and relay paths…") { testPaths(action.id) }
                 DesktopAction.AnalyzeNetwork -> run("Analyzing the network…") { analyzeNetwork() }
                 is DesktopAction.TestDns -> run("Measuring DNS…") { testDns(action) }
@@ -249,6 +262,8 @@ internal class DesktopController(
 
     private fun close() {
         closing = true
+        proxy?.close()
+        proxy = null
         scope.launch {
             val pending = operation
             if (!applyingNetwork) pending?.cancel()
@@ -360,6 +375,46 @@ internal class DesktopController(
         notice(tr("Direct %s · relay %s", shown(ms(direct)), shown(ms(relay.address))))
     }
 
+    /** The LAN proxy runs exactly while it is on and a tunnel is connected, so it never leaks outside one. */
+    private fun syncProxy() {
+        val wanted = state.lanProxy && state.phase == DesktopPhase.CONNECTED
+        val running = proxy
+        if (!wanted) {
+            if (running != null) {
+                running.close()
+                proxy = null
+                EventLog.info(tr("Console sharing stopped"))
+            }
+            if (state.lanProxyInfo != null) update { copy(lanProxyInfo = null) }
+            return
+        }
+        if (running == null) {
+            val started = ConsoleProxy()
+            val port = try {
+                started.start()
+            } catch (e: Exception) {
+                started.close()
+                return update { copy(lanProxyInfo = ShareInfo(error = tr("Could not open port %s: %s", ConsoleProxy.DEFAULT_PORT, e.message ?: e.javaClass.simpleName))) }
+            }
+            proxy = started
+            EventLog.info(tr("Console sharing on port %s", port))
+        }
+        val active = proxy ?: return
+        val info = ShareInfo(lanAddresses(), ConsoleProxy.DEFAULT_PORT, active.activeClients)
+        if (info != state.lanProxyInfo) update { copy(lanProxyInfo = info) }
+    }
+
+    /** Private IPv4 addresses of this PC's real adapters, which a console or PC on the LAN can reach. */
+    private fun lanAddresses(): List<String> = runCatching {
+        java.net.NetworkInterface.getNetworkInterfaces().toList()
+            .filter { nic ->
+                nic.isUp && !nic.isLoopback && !nic.name.startsWith("wg") &&
+                    listOf("WireGuard", "Wintun", "AmneziaWG").none { nic.displayName.orEmpty().contains(it, ignoreCase = true) }
+            }
+            .flatMap { nic -> nic.inetAddresses.toList().filter { it is java.net.Inet4Address && it.isSiteLocalAddress }.map { it.hostAddress.orEmpty() } }
+            .distinct()
+    }.getOrDefault(emptyList())
+
     private suspend fun loadShareAdapters() {
         val adapters = withContext(Dispatchers.IO) { runCatching { tunnels.shareAdapters() }.getOrDefault(emptyList()) }
         update { copy(shareAdapters = adapters) }
@@ -389,9 +444,10 @@ internal class DesktopController(
 
     /** The chosen resolver first, then the fastest others from the last DNS test, so the system falls back at once. */
     private fun dnsServers(primary: String?): List<String> {
-        if (primary == null) return emptyList()
+        val chosen = dnsAddressList(primary).orEmpty()
+        if (chosen.isEmpty()) return emptyList()
         val fallbacks = state.dns.filter { it.latencyMs != null }.mapNotNull { normalizedDnsAddress(it.endpoint) }
-        return (listOf(primary) + fallbacks).distinct().take(3)
+        return (chosen + fallbacks).distinct().take(maxOf(3, chosen.size))
     }
 
     private suspend fun connectOnce(profile: DesktopProfile, path: String?) {
@@ -448,6 +504,7 @@ internal class DesktopController(
             }
             update { copy(shareStatus = status.share) }
         }
+        syncProxy()
         if (sample && status.connected) {
             pingWindow.add(ping?.toLong())
             update { copy(pingTarget = target.name, pingStats = pingWindow.stats()) }
@@ -603,8 +660,14 @@ internal class DesktopController(
             detail = "Connection attempts to Cloudflare, Google and Quad9.", status = quality)
     }
 
+    /** [address] is one resolver or a primary and secondary list, e.g. "1.1.1.1, 8.8.8.8". */
     private suspend fun applyDns(address: String?) {
-        val resolver = address?.let { requireNotNull(normalizedDnsAddress(it)) { "Select a valid resolver IP." } }
+        val resolver = address?.let {
+            val list = requireNotNull(dnsAddressList(it)?.takeIf { l -> l.size in 1..3 }) {
+                "Enter one to three resolver IPs separated by commas."
+            }
+            list.joinToString(", ")
+        }
         val active = state.profiles.firstOrNull { it.id == state.activeId }
         if (active != null && state.phase.isLive) {
             withContext(Dispatchers.IO) { tunnels.restoreDns() }
@@ -642,7 +705,7 @@ internal class DesktopController(
         val routes = buildList {
             add(ProbeRoute.Current)
             if (compare) {
-                (listOfNotNull(state.preferredDns) + listOf("1.1.1.1", "8.8.8.8", "9.9.9.9"))
+                (dnsAddressList(state.preferredDns).orEmpty() + listOf("1.1.1.1", "8.8.8.8", "9.9.9.9"))
                     .distinct().take(4).forEach { add(ProbeRoute.Resolver(it)) }
                 if (!state.phase.isLive) state.profiles.take(4).forEach { add(ProbeRoute.Config(it.name, it.config)) }
             }

@@ -400,13 +400,30 @@ internal class DesktopPages(
         val help = if (DesktopPlatform.linux)
             "On the console, set a manual IP address in that adapter's network, with this PC's address as gateway and 1.1.1.1 as DNS."
         else "Connect the console by cable to an adapter, or turn on Mobile hotspot and choose its adapter. The console gets an address automatically. This replaces any other Internet Connection Sharing on this PC."
+        val proxyInfo = model.lanProxyInfo
+        val proxyRows = when {
+            proxyInfo?.error != null -> listOf(ui.label(proxyInfo.error, ui.small, ui.warn))
+            proxyInfo != null -> listOf(
+                ui.dataRow("Proxy server", proxyInfo.addresses.joinToString(", ").ifEmpty { "—" }),
+                ui.dataRow("Port", proxyInfo.port.toString()),
+                ui.dataRow("Devices using it", proxyInfo.clients.toString())
+            )
+            model.lanProxy -> listOf(ui.label("Starts when a tunnel connects.", ui.small, ui.trace2))
+            else -> emptyList()
+        }
+        val lanProxy = ui.box(ui.column(
+            ui.toggle("LAN proxy for PlayStation and PCs", model.lanProxy) { dispatch(DesktopAction.LanProxy(it)) },
+            ui.resultText("An HTTP proxy only devices on your local network can use. Set it on the PlayStation or another PC; Windows may ask to allow WhiteGame through the firewall. TCP only: game traffic over UDP needs the sharing above."),
+            *proxyRows.toTypedArray()
+        ))
         return ui.column(
             ui.section("Share with console", "Xbox, PlayStation and Switch, including game traffic"),
             ui.label(status, ui.small, if (model.shareStatus != null && model.shareStatus != "on") ui.warn else ui.trace2),
             ui.box(ui.column(*rows.flatMapIndexed { index, row -> if (index == 0) listOf(row) else listOf(ui.hairline(), row) }
                 .ifEmpty { listOf(ui.label("No other network adapters found", ui.small, ui.trace2)) }.toTypedArray())),
             ui.button("Refresh adapters", enabled = idle) { dispatch(DesktopAction.RefreshShareAdapters) },
-            ui.resultText(help)
+            ui.resultText(help),
+            lanProxy
         )
     }
 

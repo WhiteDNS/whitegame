@@ -59,6 +59,7 @@ internal class DesktopDrafts {
     var dnsSearch = ""
     var extraResolverIps = ""
     var dnsResolverId: String? = null
+    var manualDns = ""
     var dnsResultsOnly = false
     var endpoints = ""
     var subscription: String? = null
@@ -265,12 +266,12 @@ internal class DesktopWindow(private val actions: DesktopActions) : JFrame("Whit
                 state.subscription, state.subscriptionUrl, state.relays
             )
             DesktopPage.NETWORK -> listOf(networkTab) + when (networkTab) {
-                DesktopNetworkTab.DNS -> listOf(state.resolvers, state.dns, state.preferredDns)
+                DesktopNetworkTab.DNS -> listOf(state.resolvers, state.dns, state.preferredDns, state.publicIp)
                 DesktopNetworkTab.GAMES -> listOf(state.games, state.gamesScanned, state.gameTests, state.catalogUrl, state.pingTarget)
             }
             DesktopPage.SETTINGS -> listOf(
                 state.autoReconnect, state.killSwitch, state.failover, state.competitive,
-                state.shareAdapter, state.shareAdapters, state.shareStatus,
+                state.shareAdapter, state.shareAdapters, state.shareStatus, state.lanProxy, state.lanProxyInfo,
                 state.phase, state.engines, state.log
             )
         }

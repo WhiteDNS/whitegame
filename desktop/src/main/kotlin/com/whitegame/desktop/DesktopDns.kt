@@ -20,6 +20,12 @@ internal fun DesktopMeasurement.savedDnsResolver(): DesktopDnsResolver? {
     return DesktopDnsResolver("report-$ip", name, endpoint, detail)
 }
 
+/** "1.1.1.1, 8.8.8.8" as a primary-then-secondary list; null if any entry is not an IP. */
+internal fun dnsAddressList(input: String?): List<String>? {
+    val entries = input.orEmpty().split(Regex("[,\\s]+")).filter(String::isNotBlank)
+    return entries.map { normalizedDnsAddress(it) ?: return null }.distinct()
+}
+
 internal fun normalizedDnsAddress(input: String): String? {
     val address = input.trim()
     if (':' in address) {

@@ -226,7 +226,7 @@ private fun DnsOverridePanel(vm: ConnectionViewModel, launcher: androidx.activit
         Hairline()
         Column(Modifier.padding(Space.lg)) {
             Field(
-                legend = "Set any DNS",
+                legend = "Primary and secondary DNS",
                 value = custom,
                 onValueChange = { custom = it },
                 placeholder = "1.1.1.1 or 178.22.122.100, 185.51.200.2",
@@ -259,6 +259,32 @@ private fun DnsOverridePanel(vm: ConnectionViewModel, launcher: androidx.activit
                 Notice(vm.dnsMessage)
             }
         }
+        Hairline()
+        PublicIpRow(vm)
+    }
+}
+
+/** For DNS services that only answer registered ("access") IPs. */
+@Composable
+private fun PublicIpRow(vm: ConnectionViewModel) {
+    val context = LocalContext.current
+    DataRow("Public IP", vm.publicIp ?: "—")
+    Column(Modifier.padding(start = Space.lg, end = Space.lg, bottom = Space.lg)) {
+        Row(horizontalArrangement = Arrangement.spacedBy(Space.sm)) {
+            SecondaryButton(
+                "Check public IP", onClick = vm::checkPublicIp, loading = vm.checkingIp,
+                modifier = Modifier.weight(1f), height = 44.dp
+            )
+            SecondaryButton(
+                "Copy IP", onClick = { vm.publicIp?.let { copyToClipboard(context, "Public IP", it) } },
+                enabled = vm.publicIp != null, modifier = Modifier.weight(1f), height = 44.dp
+            )
+        }
+        Spacer(Modifier.height(Space.sm))
+        Text(
+            "Some DNS services only answer IPs you register with them. While a tunnel is connected this is the tunnel's exit IP.",
+            color = Trace3, style = Type.small
+        )
     }
 }
 
