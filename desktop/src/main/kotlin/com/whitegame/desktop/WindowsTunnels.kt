@@ -37,13 +37,13 @@ object WindowsEngines {
             Path.of(WindowsEngines::class.java.protectionDomain.codeSource.location.toURI())
         }.getOrNull()
         val appRoots = listOfNotNull(codeHome?.parent, codeHome?.parent?.parent)
-        val bundled = appRoots.flatMap { listOf(it.resolve("engines/xray/$file"), it.resolve("engines/$file")) }
+        // The elevated supervisor runs this file, so never pick one up from PATH, where
+        // non-admin folders can shadow it. Only Xray ships inside the package.
+        val bundled = if (installedFolders.isNotEmpty()) emptyList()
+            else appRoots.flatMap { listOf(it.resolve("engines/xray/$file"), it.resolve("engines/$file")) }
         val installed = listOfNotNull(System.getenv("ProgramW6432"), System.getenv("ProgramFiles"))
             .flatMap { root -> installedFolders.map { Path.of(root, it, file) } }
-        val onPath = System.getenv("PATH").orEmpty().split(';').filter(String::isNotBlank)
-            .mapNotNull { runCatching { Path.of(it.trim('"'), file) }.getOrNull() }
-            .filter(Path::isAbsolute)
-        return (installed + bundled + onPath).firstOrNull(Files::isRegularFile)?.toAbsolutePath()?.normalize()
+        return (installed + bundled).firstOrNull(Files::isRegularFile)?.toAbsolutePath()?.normalize()
             ?: error("$label was not found. Install it or set $variable to the executable path.")
     }
 }
