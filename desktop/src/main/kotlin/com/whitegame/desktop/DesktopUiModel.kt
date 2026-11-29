@@ -33,6 +33,8 @@ internal sealed interface DesktopAction {
     data class FollowGame(val id: String?) : DesktopAction
     data class SetRelay(val id: String, val address: String) : DesktopAction
     data class TestPaths(val id: String) : DesktopAction
+    data class ShareThrough(val adapter: String?) : DesktopAction
+    data object RefreshShareAdapters : DesktopAction
     data object AnalyzeNetwork : DesktopAction
     data class TestDns(val extraResolvers: String = "", val resolverId: String? = null) : DesktopAction
     data class SaveDnsResolver(val name: String, val address: String, val id: String? = null) : DesktopAction
@@ -135,6 +137,9 @@ internal data class DesktopState(
     val pingStats: PingStats? = null,
     val relays: Map<String, DesktopRelay> = emptyMap(),
     val activePath: String? = null,
+    val shareAdapter: String? = null,
+    val shareAdapters: List<DesktopField> = emptyList(),
+    val shareStatus: String? = null,
     val preferredDns: String? = null,
     val optimizer: DesktopMeasurement? = null,
     val suggestedDns: DesktopMeasurement? = null,

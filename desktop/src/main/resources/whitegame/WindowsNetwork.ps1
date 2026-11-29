@@ -15,6 +15,10 @@ $configPath = Join-Path $private ($adapter + $suffix)
 $dnsPath = Join-Path $private 'dns-snapshot.json'
 $prefix = if ($kind -eq 'amnezia') { 'AmneziaWGTunnel$' } else { 'WireGuardTunnel$' }
 $serviceName = $prefix + $adapter
+# Console SharePoint: the adapter a console reaches this PC through (cable or Mobile hotspot).
+$shareTo = [string]$manifest.share
+if ($shareTo -and ($kind -eq 'dns' -or $shareTo.Length -gt 256 -or $shareTo -eq $adapter)) { throw 'Invalid console sharing adapter.' }
+$shareState = $null
 
 function Write-Status($phase, $detail, $counters = @{}) {
     $status = @{ phase = $phase; detail = $detail; worker = $workerId }
@@ -277,10 +281,44 @@ function Restore-Dns {
     Clear-DnsClientCache
 }
 
+function Set-ConsoleSharing($enable) {
+    if (!$shareTo) { return }
+    if ($enable) {
+        # Sharing to the internet adapter would readdress it and cut this PC off.
+        $internet = @(Get-NetRoute -DestinationPrefix '0.0.0.0/0' -ErrorAction SilentlyContinue | ForEach-Object {
+            (Get-NetAdapter -InterfaceIndex $_.ifIndex -IncludeHidden -ErrorAction SilentlyContinue).Name
+        })
+        if ($shareTo -in $internet) { throw 'Choose an adapter other than the one this PC uses for internet.' }
+    }
+    $sharing = New-Object -ComObject HNetCfg.HNetShare
+    $found = 0
+    foreach ($connection in @($sharing.EnumEveryConnection)) {
+        $name = $sharing.NetConnectionProps.Invoke($connection).Name
+        if ($name -ne $adapter -and $name -ne $shareTo) { continue }
+        $found++
+        $config = $sharing.INetSharingConfigurationForINetConnection.Invoke($connection)
+        # 0 shares the tunnel as the public side; 1 hands addresses to the console side.
+        if ($enable) { $config.EnableSharing($(if ($name -eq $adapter) { 0 } else { 1 })) }
+        elseif ($config.SharingEnabled) { $config.DisableSharing() }
+    }
+    if ($enable -and $found -lt 2) { throw 'Windows did not find the console sharing adapter.' }
+}
+
+function Enable-ConsoleSharing {
+    if (!$shareTo) { return }
+    try {
+        Set-ConsoleSharing $true
+        $script:shareState = 'on'
+    } catch {
+        $script:shareState = $_.Exception.Message
+    }
+}
+
 function Stop-Session {
     if (!(Test-Path -LiteralPath $private -PathType Container)) { return }
     if ($kind -eq 'dns') { Restore-Dns }
-    elseif ($kind -eq 'xray') {
+    else { try { Set-ConsoleSharing $false } catch { } }
+    if ($kind -eq 'xray') {
         Stop-Xray $core
         if ($recover) {
             $workers = Get-CimInstance -ClassName Win32_Process | Where-Object {
@@ -292,7 +330,7 @@ function Stop-Session {
             }
         }
         Clear-XrayRoutes
-    } elseif (Test-OwnedService) {
+    } elseif ($kind -ne 'dns' -and (Test-OwnedService)) {
         Start-Cli $engine ('/uninstalltunnelservice ' + $adapter)
         $deadline = [DateTime]::UtcNow.AddSeconds(10)
         while ((Get-Service -Name $serviceName -ErrorAction SilentlyContinue) -and [DateTime]::UtcNow -lt $deadline) {
@@ -341,6 +379,7 @@ try {
                 Set-Service -Name $serviceName -StartupType Manual
             }
             Wait-TunnelAdapter $core
+            Enable-ConsoleSharing
             $restarts = 0
             while (Keep-Running) {
                 $alive = if ($kind -eq 'xray') { !$core.HasExited }
@@ -354,9 +393,12 @@ try {
                     if ($kind -eq 'xray') { $core = Start-Xray }
                     else { Start-Service -Name $serviceName }
                     Wait-TunnelAdapter $core
+                    # A restarted tunnel is a new connection for Windows sharing.
+                    Enable-ConsoleSharing
                 }
                 $counters = @{}
                 try { $counters = Read-TunnelCounters } catch { }
+                if ($shareState) { $counters['share'] = $shareState }
                 $detail = if ($kind -eq 'xray') { 'Xray tunnel running' }
                     elseif ($counters.ContainsKey('handshake')) { 'Tunnel running' }
                     else { 'Tunnel running · waiting for first handshake' }

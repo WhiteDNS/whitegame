@@ -270,6 +270,7 @@ internal class DesktopWindow(private val actions: DesktopActions) : JFrame("Whit
             }
             DesktopPage.SETTINGS -> listOf(
                 state.autoReconnect, state.killSwitch, state.failover, state.competitive,
+                state.shareAdapter, state.shareAdapters, state.shareStatus,
                 state.phase, state.engines, state.log
             )
         }

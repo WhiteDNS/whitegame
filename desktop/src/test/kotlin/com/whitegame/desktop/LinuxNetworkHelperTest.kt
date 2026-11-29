@@ -62,4 +62,54 @@ class LinuxNetworkHelperTest {
             if (process.isAlive) process.destroy()
         }
     }
+
+    @Test
+    fun consoleSharingAddsNatAndRemovesItWithForwardingWhenOwnerCloses() {
+        assumeTrue(DesktopPlatform.linux)
+        val source = checkNotNull(javaClass.getResourceAsStream("/whitegame/LinuxNetwork.sh"))
+            .bufferedReader().use { it.readText() }
+        val calls = temporary.newFile("iptables-calls").toPath()
+        val forward = temporary.newFile("ip_forward").toPath()
+        Files.writeString(forward, "0\n")
+        val mock = temporary.newFile("iptables").toPath()
+        Files.writeString(mock, "#!/bin/bash\nprintf '%s\\n' \"$*\" >> \"${'$'}CALLS\"\n")
+        assertTrue(mock.toFile().setExecutable(true))
+        val process = ProcessBuilder("/bin/bash", "-c", source, "whitegame", "share",
+            mock.toString(), "wg0123456789", "eth1")
+            .redirectError(ProcessBuilder.Redirect.INHERIT).apply {
+                environment()["CALLS"] = calls.toString()
+                environment()["WHITEGAME_FORWARD_FILE"] = forward.toString()
+            }.start()
+        try {
+            val ready = CompletableFuture.supplyAsync { process.inputStream.bufferedReader().use { it.readLine() } }
+            assertEquals("READY", ready.get(5, TimeUnit.SECONDS))
+            assertEquals("1", Files.readString(forward).trim())
+            val added = Files.readAllLines(calls)
+            assertEquals(3, added.size)
+            assertTrue(added.all { it.startsWith("-w -A ") && it.contains("whitegame-share-wg0123456789") })
+            assertTrue(added.any { it.contains("-t nat -o wg0123456789") && it.endsWith("-j MASQUERADE") })
+            process.outputStream.close()
+            assertTrue(process.waitFor(5, TimeUnit.SECONDS))
+            assertEquals(0, process.exitValue())
+            val removed = Files.readAllLines(calls).drop(3)
+            assertEquals(added.map { it.replace("-w -A ", "-w -D ") }, removed)
+            assertEquals("0", Files.readString(forward).trim())
+        } finally {
+            process.outputStream.close()
+            if (process.isAlive) process.destroy()
+        }
+    }
+
+    @Test
+    fun consoleSharingRejectsUnsafeInterfaceNames() {
+        assumeTrue(DesktopPlatform.linux)
+        val source = checkNotNull(javaClass.getResourceAsStream("/whitegame/LinuxNetwork.sh"))
+            .bufferedReader().use { it.readText() }
+        for (lan in listOf("eth1;id", "wg0123456789", "", "-o")) {
+            val process = ProcessBuilder("/bin/bash", "-c", source, "whitegame", "share", "/bin/false", "wg0123456789", lan)
+                .redirectErrorStream(true).start()
+            assertTrue(process.waitFor(5, TimeUnit.SECONDS))
+            assertEquals(lan, 2, process.exitValue())
+        }
+    }
 }

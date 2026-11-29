@@ -56,7 +56,9 @@ data class WindowsTunnelStatus(
     val rxBytes: Long? = null,
     val txBytes: Long? = null,
     val lastHandshakeSeconds: Long? = null,
-    val phase: String? = null
+    val phase: String? = null,
+    /** "on" while consoles are shared, an error message when sharing failed, null when not asked. */
+    val share: String? = null
 )
 
 /** Privilege is confined to each explicitly started network session. */
@@ -75,8 +77,12 @@ class WindowsTunnels(directory: Path) : AutoCloseable {
         text: String,
         killSwitch: Boolean = false,
         autoReconnect: Boolean = true,
-        preferredDns: List<String> = emptyList()
+        preferredDns: List<String> = emptyList(),
+        share: String? = null
     ) {
+        require(share == null || (share.isNotBlank() && share.length <= 256 && share.none(Char::isISOControl))) {
+            "Choose a valid adapter for console sharing."
+        }
         val adapter = "WG" + UUID.randomUUID().toString().replace("-", "").take(10)
         val dnsServers = normalizeDns(preferredDns.ifEmpty { currentDns() })
         val backend = prepare(text, adapter, dnsServers, killSwitch)
@@ -84,6 +90,7 @@ class WindowsTunnels(directory: Path) : AutoCloseable {
         val manifest = JSONObject()
             .put("kind", backend.kind).put("name", name).put("adapter", adapter)
             .put("reconnect", autoReconnect)
+            .put("share", share)
         start(tunnel, manifest, backend.executable, backend.payload)
     }
 
@@ -108,7 +115,8 @@ class WindowsTunnels(directory: Path) : AutoCloseable {
             state?.optLong("rx", -1)?.takeIf { it >= 0 },
             state?.optLong("tx", -1)?.takeIf { it >= 0 },
             state?.optLong("handshake", -1)?.takeIf { it >= 0 },
-            phase = status
+            phase = status,
+            share = state?.optString("share")?.takeIf(String::isNotEmpty)
         )
     }
 

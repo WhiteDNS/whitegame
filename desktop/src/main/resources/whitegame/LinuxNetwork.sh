@@ -95,6 +95,47 @@ elif [[ $operation == dns ]]; then
     "$engine" dns "$target" "$@" >&2
     applied="$*"
     if current=$(current_dns); then applied=$current; fi
+elif [[ $operation == share ]]; then
+    # Console SharePoint: route a LAN interface's clients out through the tunnel with NAT.
+    # $engine is iptables, $target the tunnel interface, $1 the interface consoles are on.
+    [[ $target =~ ^wg[0-9a-f]{10}$ ]] || exit 2
+    lan=${1-}
+    [[ $lan =~ ^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,14}$ && $lan != "$target" ]] || exit 2
+    forward=${WHITEGAME_FORWARD_FILE:-/proc/sys/net/ipv4/ip_forward}
+    previous=$(< "$forward")
+    tag="whitegame-share-$target"
+    rules=(
+        "FORWARD -i $lan -o $target -m comment --comment $tag -j ACCEPT"
+        "FORWARD -i $target -o $lan -m conntrack --ctstate RELATED,ESTABLISHED -m comment --comment $tag -j ACCEPT"
+        "POSTROUTING -t nat -o $target -m comment --comment $tag -j MASQUERADE"
+    )
+    added=()
+    enabled=0
+    cleanup() {
+        local result=$? spec
+        local -a args
+        trap - EXIT
+        for spec in "${added[@]}"; do
+            read -r -a args <<< "$spec"
+            "$engine" -w -D "${args[@]}" >&2 || result=1
+        done
+        # Only undo forwarding this session turned on, and only if nothing changed it since.
+        if (( enabled )) && [[ $(< "$forward") == 1 ]]; then
+            printf '%s\n' "$previous" > "$forward" || result=1
+        fi
+        exit "$result"
+    }
+    trap cleanup EXIT
+    trap 'exit 1' HUP INT TERM
+    for spec in "${rules[@]}"; do
+        read -r -a args <<< "$spec"
+        "$engine" -w -A "${args[@]}" >&2
+        added+=("$spec")
+    done
+    if [[ $previous != 1 ]]; then
+        printf '1\n' > "$forward"
+        enabled=1
+    fi
 else
     exit 2
 fi

@@ -14,7 +14,7 @@ import java.util.concurrent.TimeUnit
 
 /** Linux networking leases end when the UI closes its pipe or exits. */
 internal class LinuxNetwork : DesktopNetwork {
-    private data class Tunnel(val adapter: String, val name: String, val worker: Process)
+    private data class Tunnel(val adapter: String, val name: String, val worker: Process, val share: Process? = null, val shareError: String? = null)
 
     private var tunnel: Tunnel? = null
     private var dns: Process? = null
@@ -24,7 +24,8 @@ internal class LinuxNetwork : DesktopNetwork {
     }
 
     @Synchronized
-    override fun connect(name: String, text: String, killSwitch: Boolean, autoReconnect: Boolean, preferredDns: List<String>) {
+    override fun connect(name: String, text: String, killSwitch: Boolean, autoReconnect: Boolean, preferredDns: List<String>, share: String?) {
+        require(share == null || (share.matches(LINK) && !share.startsWith("wg"))) { "Choose a valid adapter for console sharing." }
         require(!XrayConfig.looksLikeXray(text)) { "On Linux, Xray profiles can be tested in Network → Configs. Device-wide Xray is available on Windows." }
         val profile = AwgConfig.parse(text)
         require(profile.peers.none { it.reserved.isNotEmpty() }) { "WARP Reserved profiles can be tested in Network → Configs on Linux." }
@@ -43,13 +44,37 @@ internal class LinuxNetwork : DesktopNetwork {
         val worker = startWorker(listOf("tunnel", engine.toString(), adapter) + dnsArguments, payload,
             "Linux could not start the tunnel. Check administrator approval, the tunnel tool, and the profile's DNS settings.")
         tunnel = Tunnel(adapter, name, worker)
+        if (share != null) {
+            // Sharing failing must not take the tunnel down; the status reports why instead.
+            tunnel = try {
+                Tunnel(adapter, name, worker, share = startWorker(
+                    listOf("share", DesktopEngines.linuxExecutable("iptables").toString(), adapter, share), null,
+                    "Linux could not share the tunnel. Check administrator approval and that iptables is installed."
+                ))
+            } catch (e: Exception) {
+                Tunnel(adapter, name, worker, shareError = e.message ?: "Console sharing failed.")
+            }
+        }
     }
+
+    override fun shareAdapters(): List<DesktopField> = runCatching {
+        Files.list(Path.of("/sys/class/net")).use { links ->
+            links.map { it.fileName.toString() }.toList()
+                .filter { it != "lo" && !it.matches(Regex("wg[0-9a-f]{10}")) && it.matches(LINK) }
+                .sorted()
+                .map { DesktopField(it, runCatching { Files.readString(Path.of("/sys/class/net", it, "operstate")).trim() }.getOrDefault("")) }
+        }
+    }.getOrDefault(emptyList())
 
     @Synchronized
     override fun disconnect() {
         val active = tunnel ?: return
-        endWorker(active.worker, "Linux could not finish shutting down the tunnel.")
-        tunnel = null
+        try {
+            active.share?.let { endWorker(it, "Linux could not remove the console sharing rules.") }
+        } finally {
+            endWorker(active.worker, "Linux could not finish shutting down the tunnel.")
+            tunnel = null
+        }
     }
 
     @Synchronized
@@ -61,7 +86,8 @@ internal class LinuxNetwork : DesktopNetwork {
             up, active.name, if (up) "Tunnel running" else "The Linux tunnel stopped.",
             rxBytes = counter(adapter, "rx_bytes"),
             txBytes = counter(adapter, "tx_bytes"),
-            phase = if (up) "running" else "failed"
+            phase = if (up) "running" else "failed",
+            share = active.shareError ?: active.share?.let { if (it.isAlive) "on" else "Console sharing stopped." }
         )
     }
 

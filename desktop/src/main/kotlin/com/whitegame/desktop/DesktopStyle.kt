@@ -144,9 +144,10 @@ internal class DesktopStyle(val dark: Boolean) {
     }
 
     /** Text is translated here, so pages pass English; data without a translation shows as is. */
-    fun label(value: String, font: Font = body, foreground: Color = trace) = JLabel().apply {
+    /** [translate] false shows system names (adapters, devices) exactly as the OS reports them. */
+    fun label(value: String, font: Font = body, foreground: Color = trace, translate: Boolean = true) = JLabel().apply {
         putClientProperty("html.disable", true)
-        text = tr(value)
+        text = if (translate) tr(value) else value
         this.font = fit(text, font)
         this.foreground = foreground
         if (font.family == mono.family && !hasPersian(text)) ltr()

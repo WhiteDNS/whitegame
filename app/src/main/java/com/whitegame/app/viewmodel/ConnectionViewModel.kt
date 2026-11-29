@@ -16,6 +16,7 @@ import com.whitegame.app.connection.SavedTunnel
 import com.whitegame.app.connection.PingStats
 import com.whitegame.app.model.GameInfo
 import com.whitegame.app.connection.PingTarget
+import com.whitegame.app.connection.ShareInfo
 import com.whitegame.app.connection.TunnelController
 import com.whitegame.app.connection.TunnelKind
 import com.whitegame.app.connection.TunnelStats
@@ -82,6 +83,10 @@ class ConnectionViewModel @Inject constructor(
         private set
     var pingTarget by mutableStateOf(PingTarget.DEFAULT)
         private set
+    var share by mutableStateOf(false)
+        private set
+    var shareInfo by mutableStateOf<ShareInfo?>(null)
+        private set
     var pingStats by mutableStateOf<PingStats?>(null)
         private set
     var activePath by mutableStateOf<String?>(null)
@@ -146,6 +151,8 @@ class ConnectionViewModel @Inject constructor(
         viewModelScope.launch { tunnel.failover.collectLatest { failover = it } }
         viewModelScope.launch { tunnel.competitive.collectLatest { competitive = it } }
         viewModelScope.launch { tunnel.pingTarget.collectLatest { pingTarget = it } }
+        viewModelScope.launch { tunnel.share.collectLatest { share = it } }
+        viewModelScope.launch { tunnel.shareInfo.collectLatest { shareInfo = it } }
         viewModelScope.launch { tunnel.pingStats.collectLatest { pingStats = it } }
         viewModelScope.launch { tunnel.activePath.collectLatest { activePath = it } }
         viewModelScope.launch { tunnel.preferredDns.collectLatest { preferredDns = it } }
@@ -175,6 +182,7 @@ class ConnectionViewModel @Inject constructor(
 
     fun trackGame(game: GameInfo) = tunnel.setPingTarget(PingTarget(game.name, game.hosts))
     fun resetPingTarget() = tunnel.setPingTarget(null)
+    fun updateShare(v: Boolean) = tunnel.setShare(v)
 
     fun relayOf(id: String): String = tunnel.relayOf(id).orEmpty()
     fun pathMs(id: String, path: String): Long? = tunnel.pathMs(id, path)

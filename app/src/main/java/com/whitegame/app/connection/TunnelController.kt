@@ -21,6 +21,7 @@ import javax.inject.Inject
 import javax.inject.Singleton
 import com.whitegame.app.i18n.tr
 import com.whitegame.app.log.EventLog
+import com.whitegame.app.network.ConsoleProxy
 
 /**
  * Owns the tunnel state machine: start/stop requests, connect timeout, auto-reconnect on a
@@ -70,6 +71,15 @@ class TunnelController @Inject constructor(
     /** Which way the active WireGuard tunnel runs: [RelayPath.DIRECT], [RelayPath.RELAY] or null (no relay set). */
     private val _activePath = MutableStateFlow<String?>(null)
     val activePath: StateFlow<String?> = _activePath.asStateFlow()
+
+    /** Console SharePoint: serve [ConsoleProxy] on the local network while a WireGuard tunnel is up. */
+    private val _share = MutableStateFlow(false)
+    val share: StateFlow<Boolean> = _share.asStateFlow()
+
+    private val _shareInfo = MutableStateFlow<ShareInfo?>(null)
+    val shareInfo: StateFlow<ShareInfo?> = _shareInfo.asStateFlow()
+    private var proxy: ConsoleProxy? = null
+    private var shareJob: Job? = null
 
     private val _killSwitch = MutableStateFlow(false)
     val killSwitch: StateFlow<Boolean> = _killSwitch.asStateFlow()
@@ -127,6 +137,8 @@ class TunnelController @Inject constructor(
         _autoReconnect.value = prefs.getBoolean("auto_reconnect", true)
         _failover.value = prefs.getBoolean("failover", true)
         _competitive.value = prefs.getBoolean("competitive", false)
+        _share.value = prefs.getBoolean("share", false)
+        scope.launch { _state.collect { syncShare() } }
         val targetHosts = prefs.getString("ping_target_hosts", null)?.split('\n')?.filter { it.isNotBlank() }.orEmpty()
         if (targetHosts.isNotEmpty()) {
             _pingTarget.value = PingTarget(prefs.getString("ping_target_name", null).orEmpty(), targetHosts)
@@ -280,6 +292,59 @@ class TunnelController @Inject constructor(
             .putString("ping_target_hosts", next.hosts.joinToString("\n").takeIf { target != null })
             .apply()
     }
+
+    // ---- Console SharePoint ----
+
+    fun setShare(enabled: Boolean) {
+        _share.value = enabled
+        prefs.edit().putBoolean("share", enabled).apply()
+        syncShare()
+    }
+
+    /** Runs the proxy exactly while sharing is on and a WireGuard/AmneziaWG tunnel is connected. */
+    private fun syncShare() {
+        val connected = _state.value == TunnelState.CONNECTED
+        val wanted = _share.value && connected && !usingXray
+        if (!wanted) {
+            shareJob?.cancel()
+            shareJob = null
+            proxy?.let {
+                it.close()
+                EventLog.info(tr("Console sharing stopped"))
+            }
+            proxy = null
+            _shareInfo.value = when {
+                _share.value && connected && usingXray -> ShareInfo(error = "Sharing works with WireGuard and AmneziaWG tunnels")
+                else -> null
+            }
+            return
+        }
+        if (proxy != null) return
+        val started = ConsoleProxy()
+        val port = try {
+            started.start()
+        } catch (e: Exception) {
+            started.close()
+            _shareInfo.value = ShareInfo(error = tr("Could not open port %s: %s", ConsoleProxy.DEFAULT_PORT, e.message ?: e.javaClass.simpleName))
+            return
+        }
+        proxy = started
+        EventLog.info(tr("Console sharing on port %s", port))
+        shareJob = scope.launch {
+            while (true) {
+                _shareInfo.value = ShareInfo(localAddresses(), port, started.activeClients)
+                delay(2000)
+            }
+        }
+    }
+
+    /** IPv4 addresses a console on the same Wi-Fi or this phone's hotspot can reach. */
+    private fun localAddresses(): List<String> = runCatching {
+        java.net.NetworkInterface.getNetworkInterfaces().toList()
+            .filter { it.isUp && !it.isLoopback && !it.name.startsWith("tun") }
+            .flatMap { nic -> nic.inetAddresses.toList().filter { it is java.net.Inet4Address && it.isSiteLocalAddress }.map { it.hostAddress.orEmpty() } }
+            .distinct()
+    }.getOrDefault(emptyList())
 
     // ---- Host Relay Path ----
 

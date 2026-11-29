@@ -278,6 +278,47 @@ internal val PERSIAN_ANDROID_MORE: Map<String, String> = mapOf(
         "server/relay.py را روی سروری با مسیر بهتر اجرا کنید، سپس host:port آن را وارد کنید.",
     "Run server/relay.py on a host with a better route, then enter its host:port. Leave blank to connect directly." to
         "server/relay.py را روی سروری با مسیر بهتر اجرا کنید، سپس host:port آن را وارد کنید. برای اتصال مستقیم خالی بگذارید.",
+    // Console SharePoint (both apps)
+    "Share with console" to "اشتراک با کنسول",
+    "PlayStation and other consoles with a proxy setting" to "پلی‌استیشن و کنسول‌های دیگری که تنظیم پراکسی دارند",
+    "Xbox, PlayStation and Switch, including game traffic" to "ایکس‌باکس، پلی‌استیشن و سوییچ، همراه با ترافیک بازی",
+    "Share tunnel over Wi-Fi" to "اشتراک تونل از طریق وای‌فای",
+    "Runs an HTTP proxy on this phone while a WireGuard tunnel is connected. Only devices on your local network can use it." to
+        "تا وقتی تونل WireGuard وصل است، یک پراکسی HTTP روی این گوشی اجرا می‌شود. فقط دستگاه‌های شبکه محلی شما می‌توانند از آن استفاده کنند.",
+    "Starts when a WireGuard or AmneziaWG tunnel connects." to "با وصل شدن تونل WireGuard یا AmneziaWG شروع می‌شود.",
+    "Sharing works with WireGuard and AmneziaWG tunnels" to "اشتراک فقط با تونل‌های WireGuard و AmneziaWG کار می‌کند",
+    "Proxy server" to "سرور پراکسی",
+    "Port" to "پورت",
+    "Devices using it" to "دستگاه‌های متصل",
+    "Join Wi-Fi or turn on hotspot" to "به وای‌فای وصل شوید یا هات‌اسپات را روشن کنید",
+    "PlayStation: Settings › Network › Set Up Internet Connection › your network › Advanced Settings › Proxy Server › Use, then enter the address and port above. Xbox has no proxy setting: use the desktop app's sharing. Store, login, chat and downloads go through the tunnel; game traffic over UDP does not." to
+        "پلی‌استیشن: Settings › Network › Set Up Internet Connection › شبکه شما › Advanced Settings › Proxy Server › Use، سپس آدرس و پورت بالا را وارد کنید. ایکس‌باکس تنظیم پراکسی ندارد: از اشتراک‌گذاری نسخه دسکتاپ استفاده کنید. فروشگاه، ورود، چت و دانلودها از تونل می‌گذرند؛ ترافیک UDP بازی نمی‌گذرد.",
+    "Console sharing on port %s" to "اشتراک با کنسول روی پورت %s",
+    "Console sharing stopped" to "اشتراک با کنسول متوقف شد",
+    "Console sharing stopped." to "اشتراک با کنسول متوقف شد.",
+    "Console sharing failed." to "اشتراک با کنسول ناموفق بود.",
+    "Could not open port %s: %s" to "پورت %s باز نشد: %s",
+    "Off" to "خاموش",
+    "Share here" to "اشتراک از اینجا",
+    "Stop sharing" to "توقف اشتراک",
+    "Refresh adapters" to "به‌روزرسانی آداپتورها",
+    "No other network adapters found" to "آداپتور شبکه دیگری پیدا نشد",
+    "Sharing through %s" to "اشتراک از طریق %s",
+    "Sharing with consoles through %s" to "اشتراک با کنسول‌ها از طریق %s",
+    "Applies on the next connection through %s" to "از اتصال بعدی از طریق %s اعمال می‌شود",
+    "Console sharing changes apply on the next connection." to "تغییرات اشتراک با کنسول از اتصال بعدی اعمال می‌شود.",
+    "Choose a valid adapter for console sharing." to "یک آداپتور معتبر برای اشتراک با کنسول انتخاب کنید.",
+    "Connect the console by cable to an adapter, or turn on Mobile hotspot and choose its adapter. The console gets an address automatically. This replaces any other Internet Connection Sharing on this PC." to
+        "کنسول را با کابل به یک آداپتور وصل کنید، یا Mobile hotspot را روشن کنید و آداپتور آن را انتخاب کنید. کنسول خودکار آدرس می‌گیرد. این کار جایگزین هر Internet Connection Sharing دیگری روی این رایانه می‌شود.",
+    "On the console, set a manual IP address in that adapter's network, with this PC's address as gateway and 1.1.1.1 as DNS." to
+        "روی کنسول یک IP دستی در شبکه همان آداپتور تنظیم کنید، با آدرس این رایانه به‌عنوان gateway و 1.1.1.1 به‌عنوان DNS.",
+    "Linux could not share the tunnel. Check administrator approval and that iptables is installed." to
+        "لینوکس نتوانست تونل را به اشتراک بگذارد. تأیید مدیر سیستم و نصب بودن iptables را بررسی کنید.",
+    "Linux could not remove the console sharing rules." to "لینوکس نتوانست قوانین اشتراک با کنسول را حذف کند.",
+    // Reported by the elevated Windows session script.
+    "Choose an adapter other than the one this PC uses for internet." to "آداپتوری غیر از آداپتور اینترنت این رایانه انتخاب کنید.",
+    "Windows did not find the console sharing adapter." to "ویندوز آداپتور اشتراک با کنسول را پیدا نکرد.",
+    "Invalid console sharing adapter." to "آداپتور اشتراک با کنسول نامعتبر است.",
     "Next connection uses the %s path. If it stops answering and Switch on timeout is on, the other path is tried first." to
         "اتصال بعدی از مسیر %s استفاده می‌کند. اگر پاسخ ندهد و «جابه‌جایی هنگام تایم‌اوت» روشن باشد، اول مسیر دیگر امتحان می‌شود.",
 )

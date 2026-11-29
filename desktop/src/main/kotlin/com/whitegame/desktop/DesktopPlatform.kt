@@ -24,16 +24,38 @@ internal object DesktopPlatform {
 }
 
 internal interface DesktopNetwork : AutoCloseable {
-    fun connect(name: String, text: String, killSwitch: Boolean, autoReconnect: Boolean, preferredDns: List<String>)
+    /** [share] is the adapter consoles reach this PC through; null keeps the tunnel to this PC only. */
+    fun connect(name: String, text: String, killSwitch: Boolean, autoReconnect: Boolean, preferredDns: List<String>, share: String? = null)
     fun disconnect()
+    /** Adapters a console can be connected through, as name to description. */
+    fun shareAdapters(): List<DesktopField>
     fun status(): WindowsTunnelStatus
     fun applyDns(addresses: List<String>)
     fun restoreDns()
 }
 
 private class WindowsNetworkAdapter(private val backend: WindowsTunnels) : DesktopNetwork {
-    override fun connect(name: String, text: String, killSwitch: Boolean, autoReconnect: Boolean, preferredDns: List<String>) =
-        backend.connect(name, text, killSwitch, autoReconnect, preferredDns)
+    override fun connect(name: String, text: String, killSwitch: Boolean, autoReconnect: Boolean, preferredDns: List<String>, share: String?) =
+        backend.connect(name, text, killSwitch, autoReconnect, preferredDns, share)
+
+    override fun shareAdapters(): List<DesktopField> {
+        val shell = Path.of(System.getenv("SystemRoot") ?: "C:/Windows", "System32", "WindowsPowerShell", "v1.0", "powershell.exe")
+        // Excludes WhiteGame's own tunnels and the internet adapter, which sharing would readdress.
+        val script = """
+            [Console]::OutputEncoding = [Text.UTF8Encoding]::new(${'$'}false)
+            ${'$'}internet = @(Get-NetRoute -DestinationPrefix '0.0.0.0/0' -ErrorAction SilentlyContinue).ifIndex
+            Get-NetAdapter | Where-Object { ${'$'}_.Name -cnotmatch '^WG[0-9a-f]{10}${'$'}' -and ${'$'}_.ifIndex -notin ${'$'}internet -and ${'$'}_.Status -ne 'Not Present' } |
+                ForEach-Object { ${'$'}_.Name + [char]9 + ${'$'}_.InterfaceDescription + ' · ' + ${'$'}_.Status }
+        """.trimIndent()
+        val process = ProcessBuilder(shell.toString(), "-NoProfile", "-NonInteractive", "-Command", script)
+            .redirectError(ProcessBuilder.Redirect.DISCARD).start()
+        val output = process.inputStream.bufferedReader(Charsets.UTF_8).use { it.readText() }
+        process.waitFor(10, java.util.concurrent.TimeUnit.SECONDS)
+        return output.lines().mapNotNull { line ->
+            val name = line.substringBefore('\t').trim()
+            name.takeIf { it.isNotEmpty() }?.let { DesktopField(it, line.substringAfter('\t', "").trim()) }
+        }
+    }
     override fun disconnect() = backend.disconnect()
     override fun status() = backend.status()
     override fun applyDns(addresses: List<String>) = backend.applyDns(addresses)

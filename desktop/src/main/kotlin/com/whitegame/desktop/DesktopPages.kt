@@ -377,6 +377,39 @@ internal class DesktopPages(
         return ui.box(group)
     }
 
+    /** Console SharePoint: the tunnel shared to a console through one of this PC's adapters. */
+    private fun consoleSharing(): JComponent {
+        val status = when (model.shareStatus) {
+            null -> if (model.shareAdapter == null) "Off" else tr("Applies on the next connection through %s", model.shareAdapter)
+            "on" -> tr("Sharing through %s", model.shareAdapter.orEmpty())
+            else -> model.shareStatus
+        }
+        val rows = model.shareAdapters.map { adapter ->
+            val selected = adapter.label == model.shareAdapter
+            ui.split(
+                ui.column(
+                    ui.label(adapter.label, ui.body, translate = false),
+                    ui.label(adapter.value, ui.small, ui.trace2, translate = false),
+                    gap = DesktopSpace.xs
+                ),
+                ui.button(if (selected) "Stop sharing" else "Share here", primary = !selected, enabled = idle) {
+                    dispatch(DesktopAction.ShareThrough(adapter.label.takeUnless { selected }))
+                }
+            )
+        }
+        val help = if (DesktopPlatform.linux)
+            "On the console, set a manual IP address in that adapter's network, with this PC's address as gateway and 1.1.1.1 as DNS."
+        else "Connect the console by cable to an adapter, or turn on Mobile hotspot and choose its adapter. The console gets an address automatically. This replaces any other Internet Connection Sharing on this PC."
+        return ui.column(
+            ui.section("Share with console", "Xbox, PlayStation and Switch, including game traffic"),
+            ui.label(status, ui.small, if (model.shareStatus != null && model.shareStatus != "on") ui.warn else ui.trace2),
+            ui.box(ui.column(*rows.flatMapIndexed { index, row -> if (index == 0) listOf(row) else listOf(ui.hairline(), row) }
+                .ifEmpty { listOf(ui.label("No other network adapters found", ui.small, ui.trace2)) }.toTypedArray())),
+            ui.button("Refresh adapters", enabled = idle) { dispatch(DesktopAction.RefreshShareAdapters) },
+            ui.resultText(help)
+        )
+    }
+
     fun settings(): JComponent {
         val isLive = model.phase.isLive
         val behaviour = ui.column(
@@ -396,6 +429,8 @@ internal class DesktopPages(
             *listOfNotNull(
                 ui.notice("WireGuard and AmneziaWG use the installed Linux tunnel tools.").takeIf { DesktopPlatform.linux }
             ).toTypedArray(),
+            ui.spacer(DesktopSpace.sm),
+            consoleSharing(),
             ui.spacer(DesktopSpace.sm),
             ui.section("Engines"),
             if (model.engines.isEmpty()) ui.notice("Checking the installed tunnel engines…") else deviceDetails(model.engines)

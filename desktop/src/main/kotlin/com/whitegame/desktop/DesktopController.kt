@@ -63,6 +63,7 @@ internal class DesktopController(
         killSwitch = store.flag("killSwitch", false),
         failover = store.flag("failover", true),
         competitive = store.flag("competitive", false),
+        shareAdapter = store.string("shareAdapter").ifBlank { null },
         preferredDns = store.string("preferredDns").ifBlank { null },
         resolvers = bundledResolvers + store.dnsResolvers,
         subscriptionUrl = store.string("subscriptionUrl"),
@@ -77,6 +78,7 @@ internal class DesktopController(
         window.isVisible = true
         scope.launch { EventLog.entries.collect { entries -> update { copy(log = entries) } } }
         update { copy(relays = readRelays(profiles)) }
+        scope.launch { loadShareAdapters() }
         run("Reading device information…") {
             refreshSession()
             inspect()
@@ -170,6 +172,11 @@ internal class DesktopController(
                     update { copy(pingTarget = pingTarget().name, pingStats = null) }
                 }
                 is DesktopAction.SetRelay -> setRelay(action.id, action.address)
+                is DesktopAction.ShareThrough -> {
+                    preference("shareAdapter", action.adapter) { copy(shareAdapter = action.adapter) }
+                    if (state.phase.isLive) notice("Console sharing changes apply on the next connection.")
+                }
+                DesktopAction.RefreshShareAdapters -> scope.launch { loadShareAdapters() }
                 is DesktopAction.TestPaths -> run("Testing direct and relay paths…") { testPaths(action.id) }
                 DesktopAction.AnalyzeNetwork -> run("Analyzing the network…") { analyzeNetwork() }
                 is DesktopAction.TestDns -> run("Measuring DNS…") { testDns(action) }
@@ -353,6 +360,11 @@ internal class DesktopController(
         notice(tr("Direct %s · relay %s", shown(ms(direct)), shown(ms(relay.address))))
     }
 
+    private suspend fun loadShareAdapters() {
+        val adapters = withContext(Dispatchers.IO) { runCatching { tunnels.shareAdapters() }.getOrDefault(emptyList()) }
+        update { copy(shareAdapters = adapters) }
+    }
+
     /** The game the live ping follows, from the catalog; Cloudflare until one is picked. */
     private fun pingTarget(): PingTarget {
         val game = catalog.firstOrNull { it.id == store.string("pingTargetGame") && it.hosts.isNotEmpty() }
@@ -395,7 +407,8 @@ internal class DesktopController(
             }
             pingWindow.clear()
             update { copy(activePath = path, pingStats = null) }
-            withContext(Dispatchers.IO) { tunnels.connect(profile.name, config, killSwitch, reconnect, dns) }
+            val share = state.shareAdapter
+            withContext(Dispatchers.IO) { tunnels.connect(profile.name, config, killSwitch, reconnect, dns, share) }
             lastAnswerAt = System.currentTimeMillis()
             update { copy(connectionSince = System.currentTimeMillis(), latencyHistory = emptyList()) }
             refreshSession()
@@ -428,6 +441,13 @@ internal class DesktopController(
         if (samplePing && (state.activeId != activeId || applyingNetwork)) return
         val (status, ping) = result
         if (samplePing && activeId != null) watchPath(activeId, status, ping, sample)
+        if (status.share != state.shareStatus) {
+            when {
+                status.share == "on" -> EventLog.info(tr("Sharing with consoles through %s", state.shareAdapter.orEmpty()))
+                status.share != null -> EventLog.warn(tr(status.share))
+            }
+            update { copy(shareStatus = status.share) }
+        }
         if (sample && status.connected) {
             pingWindow.add(ping?.toLong())
             update { copy(pingTarget = target.name, pingStats = pingWindow.stats()) }

@@ -44,6 +44,7 @@ import com.whitegame.app.ui.theme.LanguageMode
 import com.whitegame.app.ui.theme.Space
 import com.whitegame.app.ui.theme.ThemeMode
 import com.whitegame.app.ui.theme.Trace
+import com.whitegame.app.ui.theme.Trace2
 import com.whitegame.app.ui.theme.Trace3
 import com.whitegame.app.ui.theme.Type
 import com.whitegame.app.viewmodel.ConnectionViewModel
@@ -113,6 +114,45 @@ fun SettingsScreen(vm: ConnectionViewModel = hiltViewModel()) {
                 if (vm.pingTarget != PingTarget.DEFAULT) {
                     Hairline()
                     DataRow("Reset to Cloudflare", "", onClick = vm::resetPingTarget)
+                }
+            }
+        }
+        item {
+            VSpace(Space.sm)
+            SectionHeader("Share with console", "PlayStation and other consoles with a proxy setting")
+        }
+        item {
+            RowGroup {
+                ToggleRow(
+                    title = "Share tunnel over Wi-Fi",
+                    description = "Runs an HTTP proxy on this phone while a WireGuard tunnel is connected. Only devices on your local network can use it.",
+                    checked = vm.share,
+                    onCheckedChange = vm::updateShare
+                )
+                val info = vm.shareInfo
+                if (info?.error != null) {
+                    Hairline()
+                    Text(tr(info.error), color = Trace2, style = Type.small,
+                        modifier = Modifier.padding(horizontal = Space.lg, vertical = 10.dp))
+                } else if (info != null) {
+                    Hairline()
+                    DataRow("Proxy server", info.addresses.joinToString("\n").ifEmpty { tr("Join Wi-Fi or turn on hotspot") })
+                    Hairline()
+                    DataRow("Port", info.port.toString())
+                    Hairline()
+                    DataRow("Devices using it", info.clients.toString())
+                } else if (vm.share) {
+                    Hairline()
+                    Text("Starts when a WireGuard or AmneziaWG tunnel connects.", color = Trace2, style = Type.small,
+                        modifier = Modifier.padding(horizontal = Space.lg, vertical = 10.dp))
+                }
+                if (vm.share) {
+                    Hairline()
+                    Text(
+                        "PlayStation: Settings › Network › Set Up Internet Connection › your network › Advanced Settings › Proxy Server › Use, then enter the address and port above. Xbox has no proxy setting: use the desktop app's sharing. Store, login, chat and downloads go through the tunnel; game traffic over UDP does not.",
+                        color = Trace3, style = Type.small,
+                        modifier = Modifier.padding(horizontal = Space.lg, vertical = 10.dp)
+                    )
                 }
             }
         }
