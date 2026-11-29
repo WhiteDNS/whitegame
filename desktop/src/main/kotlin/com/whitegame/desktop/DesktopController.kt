@@ -50,7 +50,7 @@ internal class DesktopController(
 
     private val scope = CoroutineScope(SupervisorJob() + SwingDispatcher)
     private val tunnels = DesktopPlatform.network(store.directory.resolve("network"))
-    private val window = DesktopWindow(this)
+    private val window = DesktopUi(this)
     private var operation: Job? = null
     private var applyingNetwork = false
     private var closing = false

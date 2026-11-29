@@ -1,5 +1,7 @@
 plugins {
     kotlin("jvm") version "1.9.22"
+    // Compose renders with Skia, the text and shape engine Chrome uses, for crisp desktop UI.
+    id("org.jetbrains.compose") version "1.6.0"
     application
 }
 
@@ -31,7 +33,7 @@ kotlin {
 sourceSets.named("main") {
     resources.srcDir("../app/src/main/assets")
     resources.srcDir("../app/src/main/res")
-    resources.include("dns.json", "games_online.json", "*.png", "whitegame/*.ps1", "whitegame/*.sh", "font/vazirmatn_*.ttf")
+    resources.include("dns.json", "games_online.json", "*.png", "whitegame/*.ps1", "whitegame/*.sh", "font/*.ttf")
 }
 
 tasks.processResources {
@@ -43,9 +45,16 @@ dependencies {
     implementation("org.json:json:20240303")
     implementation("com.squareup.okhttp3:okhttp:4.12.0")
     implementation("com.google.zxing:core:3.5.3")
+    implementation(compose.desktop.currentOs)
     testImplementation("junit:junit:4.13.2")
+    testImplementation(compose.desktop.uiTestJUnit4)
 }
 
 application {
     mainClass.set("com.whitegame.desktop.MainKt")
+}
+
+// The status bar reads the version from the jar manifest.
+tasks.jar {
+    manifest { attributes("Implementation-Version" to project.version) }
 }

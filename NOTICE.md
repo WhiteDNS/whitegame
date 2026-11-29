@@ -31,5 +31,20 @@ Used by the Android app and bundled into the desktop app.
 - Upstream: https://github.com/rastikerdar/vazirmatn
 - License:  SIL Open Font License 1.1 — [docs/licenses/Vazirmatn-OFL.txt](docs/licenses/Vazirmatn-OFL.txt)
 
+## Inter font (desktop/src/main/resources/font/inter_*.ttf)
+
+Latin interface font of the desktop app, release **v4.1** of Inter by Rasmus Andersson
+(static Regular, Medium, SemiBold and Bold from the release's `extras/ttf`).
+
+- Upstream: https://github.com/rsms/inter
+- License:  SIL Open Font License 1.1 — [docs/licenses/Inter-OFL.txt](docs/licenses/Inter-OFL.txt)
+
+## IBM Plex Mono font (desktop/src/main/resources/font/plexmono_*.ttf)
+
+Monospaced font of the desktop app for addresses, keys and configs (Regular and Medium).
+
+- Upstream: https://github.com/google/fonts/tree/main/ofl/ibmplexmono
+- License:  SIL Open Font License 1.1 — [docs/licenses/IBMPlexMono-OFL.txt](docs/licenses/IBMPlexMono-OFL.txt)
+
 "WireGuard" is a registered trademark of Jason A. Donenfeld. This application is
 not sponsored or endorsed by WireGuard LLC or AmneziaVPN.
