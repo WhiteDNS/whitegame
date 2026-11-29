@@ -68,10 +68,13 @@ internal fun desktopDnsPage(
                     report.latencyMs == null -> "No response"
                     else -> measurementValue(report.latencyMs, "ms")
                 }
-                provider.foreground = if (selected) ui.ink else ui.trace
-                address.foreground = if (selected) ui.ink else ui.trace2
-                outcome.foreground = provider.foreground
-                row.background = if (selected) ui.trace else ui.inset
+                provider.foreground = ui.trace
+                address.foreground = ui.trace2
+                outcome.foreground = when {
+                    value == null || report == null -> ui.trace3
+                    else -> ui.latencyColor(report.latencyMs)
+                }
+                row.background = if (selected) ui.accentSoft else ui.inset
                 row.accessibleContext.accessibleName = "${provider.text}, ${address.text}, ${outcome.text}"
                 return row
             }

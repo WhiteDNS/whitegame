@@ -33,7 +33,12 @@ internal class DesktopPages(
         val ready = model.phase == DesktopPhase.CONNECTED
         val isLive = model.phase.isLive
         val activeProfile = model.profiles.firstOrNull { it.id == model.activeId }
-        val stateTrace = if (ready) ui.trace else ui.trace2
+        val stateTrace = when {
+            ready -> ui.accent
+            model.phase == DesktopPhase.FAILED -> ui.bad
+            isLive -> ui.warn
+            else -> ui.trace2
+        }
         val latency = ui.label("", ui.readout)
         val connectionTitle = if (ready) {
             ui.split(
@@ -84,11 +89,11 @@ internal class DesktopPages(
         updateSession(model)
         observeSession(::updateSession)
         val instrument = ui.box(ui.column(
-            ui.legend("●   ${model.phase.label}", stateTrace),
+            ui.legend("•  ${model.phase.label}", stateTrace),
             connectionTitle,
             trace,
             traceLegend
-        ), instrument = true)
+        ), glass = true)
 
         val connectAction = when {
             model.profiles.isEmpty() && !model.recoveryRequired -> ui.box(ui.column(

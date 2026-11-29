@@ -79,8 +79,8 @@ internal class DesktopConfigEditor(
     private fun refresh() {
         tabs.removeAll()
         tabs.add(style.grid(
-            style.tab("WireGuard fields", "", fields != null, ::showFields),
-            style.tab("Config text", "", fields == null, ::showText)
+            style.tab("WireGuard fields", fields != null, ::showFields),
+            style.tab("Config text", fields == null, ::showText)
         ))
         view.removeAll()
         val body = fields?.component ?: raw

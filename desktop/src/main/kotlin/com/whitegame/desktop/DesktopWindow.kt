@@ -22,8 +22,9 @@ import javax.swing.event.DocumentEvent
 import javax.swing.event.DocumentListener
 import javax.swing.text.JTextComponent
 
-internal enum class DesktopPage(val label: String, val icon: String) {
-    CONNECT("Connect", "ϟ"), TUNNELS("Tunnels", "▱"), NETWORK("Network", "⌁"), DEVICE("Device", "▣")
+internal enum class DesktopPage(val label: String, val icon: DesktopIcon) {
+    CONNECT("Connect", DesktopIcon.BOLT), TUNNELS("Tunnels", DesktopIcon.LAYERS),
+    NETWORK("Network", DesktopIcon.TREND), DEVICE("Device", DesktopIcon.MONITOR)
 }
 
 internal enum class DesktopNetworkTab(val label: String) {
@@ -140,15 +141,17 @@ internal class DesktopWindow(private val actions: DesktopActions) : JFrame("Whit
         }
         if (paletteChanged || tabState != tabs) {
             val mainTabs = DesktopPage.entries.map { destination ->
-                style.tab(destination.label, destination.icon, page == destination) { navigate(destination) }
+                style.railItem(destination.label, destination.icon, page == destination) { navigate(destination) }
             }
-            view.navigation.replace(style.column(style.hairline(), style.grid(*mainTabs.toTypedArray()), gap = 0))
+            view.navigation.replace(style.rail(*mainTabs.toTypedArray()))
             view.networkTabs.isVisible = page == DesktopPage.NETWORK
             if (view.networkTabs.isVisible) {
                 val sections = DesktopNetworkTab.entries.map { section ->
-                    style.tab(section.label, "", networkTab == section) { navigate(DesktopPage.NETWORK, section) }
+                    style.tab(section.label, networkTab == section) { navigate(DesktopPage.NETWORK, section) }
                 }
-                view.networkTabs.replace(style.box(style.grid(*sections.toTypedArray()), padded = false))
+                view.networkTabs.replace(style.box(style.grid(*sections.toTypedArray(), gap = DesktopSpace.xs).apply {
+                    border = EmptyBorder(DesktopSpace.xs, DesktopSpace.xs, DesktopSpace.xs, DesktopSpace.xs)
+                }, glass = true, padded = false))
             }
             tabState = tabs
         }
@@ -284,7 +287,7 @@ internal class DesktopWindow(private val actions: DesktopActions) : JFrame("Whit
     private class WindowView(val style: DesktopStyle, onStop: () -> Unit) {
         val header = slot().apply { border = EmptyBorder(DesktopSpace.edge, DesktopSpace.edge, DesktopSpace.sm, DesktopSpace.edge) }
         val networkTabs = slot().apply { border = EmptyBorder(0, DesktopSpace.edge, DesktopSpace.sm, DesktopSpace.edge) }
-        val navigation = slot()
+        val navigation = slot().apply { border = EmptyBorder(DesktopSpace.edge, DesktopSpace.edge, DesktopSpace.edge, 0) }
         val content = DesktopScrollContent().apply {
             isOpaque = false
             border = EmptyBorder(DesktopSpace.sm, DesktopSpace.edge, DesktopSpace.xl, DesktopSpace.edge)
@@ -299,17 +302,19 @@ internal class DesktopWindow(private val actions: DesktopActions) : JFrame("Whit
                 border = EmptyBorder(DesktopSpace.xs, DesktopSpace.md, DesktopSpace.xs, DesktopSpace.xs)
             }, padded = false), BorderLayout.CENTER)
         }
-        val shell = JPanel(BorderLayout()).apply {
+        val shell = object : JPanel(BorderLayout()) {
+            override fun paintComponent(g: java.awt.Graphics) = style.paintBackdrop(g, width, height)
+        }.apply {
             background = style.ink
+            add(navigation, BorderLayout.WEST)
             add(slot().apply {
-                add(header, BorderLayout.NORTH)
-                add(networkTabs, BorderLayout.CENTER)
-            }, BorderLayout.NORTH)
-            add(pane, BorderLayout.CENTER)
-            add(slot().apply {
-                add(feedback, BorderLayout.NORTH)
-                add(navigation, BorderLayout.CENTER)
-            }, BorderLayout.SOUTH)
+                add(slot().apply {
+                    add(header, BorderLayout.NORTH)
+                    add(networkTabs, BorderLayout.CENTER)
+                }, BorderLayout.NORTH)
+                add(pane, BorderLayout.CENTER)
+                add(feedback, BorderLayout.SOUTH)
+            }, BorderLayout.CENTER)
         }
 
         fun showFeedback(busy: String?, notice: String): Boolean {
