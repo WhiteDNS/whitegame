@@ -19,6 +19,7 @@ import kotlinx.coroutines.launch
 import org.amnezia.awg.GoBackend
 import javax.inject.Inject
 import javax.inject.Singleton
+import com.whitegame.app.i18n.tr
 
 /**
  * Owns the tunnel state machine: start/stop requests, connect timeout, auto-reconnect on a
@@ -197,7 +198,7 @@ class TunnelController @Inject constructor(
             }
 
             else -> {
-                _status.value = "Path dead for " + (quietMs / 1000) + "s"
+                _status.value = tr("Path dead for %ss", quietMs / 1000)
                 val alreadyRetrying = _state.value == TunnelState.RECONNECTING
                 if (_autoReconnect.value && !userStopped && !alreadyRetrying) {
                     _state.value = TunnelState.RECONNECTING
@@ -258,7 +259,7 @@ class TunnelController @Inject constructor(
         val value = clean.ifBlank { null }
         if (value != null) {
             val bad = value.split(",").map { it.trim() }.firstOrNull { !isIpLiteral(it) }
-            if (bad != null) return "\"" + bad + "\" is not an IP address"
+            if (bad != null) return tr("\"%s\" is not an IP address", bad)
         }
         _dnsProblem.value = ""
         if (value == _preferredDns.value) return null
@@ -286,7 +287,7 @@ class TunnelController @Inject constructor(
             val intent = WhiteGameVpnService.dnsStartIntent(context, dns)
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) context.startForegroundService(intent)
             else context.startService(intent)
-        }.onFailure { _dnsProblem.value = "Cannot start DNS mode: " + (it.message ?: it.javaClass.simpleName) }
+        }.onFailure { _dnsProblem.value = tr("Cannot start DNS mode: %s", tr(it.message ?: it.javaClass.simpleName)) }
     }
 
     fun stopSystemDns() {
@@ -333,15 +334,14 @@ class TunnelController @Inject constructor(
         }
         if (!tunnel.isXray && !GoBackend.isAvailable) {
             _state.value = TunnelState.FAILED
-            _error.value = "Tunnel engine unavailable: " +
-                GoBackend.loadError.ifBlank { "libwg-go.so missing for this ABI" }
+            _error.value = tr("Tunnel engine unavailable: %s", GoBackend.loadError.ifBlank { tr("libwg-go.so missing for this ABI") })
             _status.value = _error.value
             return
         }
         // Catch a bad saved config before spinning up a service that can only fail.
         tunnel.problem()?.let {
             _state.value = TunnelState.FAILED
-            _error.value = "Config error: $it"
+            _error.value = tr("Config error: %s", tr(it))
             _status.value = _error.value
             return
         }
@@ -362,7 +362,7 @@ class TunnelController @Inject constructor(
         resetTrafficWindow()
         lastTunnelId = tunnelId
         _state.value = TunnelState.CONNECTING
-        _status.value = "Starting " + tunnel.name + "…"
+        _status.value = tr("Starting %s…", tunnel.name)
         _error.value = ""
 
         try {
@@ -378,7 +378,7 @@ class TunnelController @Inject constructor(
             }
         } catch (e: Exception) {
             _state.value = TunnelState.FAILED
-            _error.value = "Cannot start VPN service: " + (e.message ?: e.javaClass.simpleName)
+            _error.value = tr("Cannot start VPN service: %s", tr(e.message ?: e.javaClass.simpleName))
             _status.value = _error.value
             return
         }
@@ -431,14 +431,14 @@ class TunnelController @Inject constructor(
         if (userStopped || reconnectAttempts >= MAX_RECONNECTS) {
             if (reconnectAttempts >= MAX_RECONNECTS) {
                 _state.value = TunnelState.FAILED
-                _error.value = "Reconnect failed after " + MAX_RECONNECTS + " tries"
+                _error.value = tr("Reconnect failed after %s tries", MAX_RECONNECTS)
                 _status.value = _error.value
                 stopBackend()
             }
             return
         }
         reconnectAttempts++
-        _status.value = "Reconnecting (" + reconnectAttempts + "/" + MAX_RECONNECTS + ")…"
+        _status.value = tr("Reconnecting (%s/%s)…", reconnectAttempts, MAX_RECONNECTS)
         // Back off: a handover that has not settled yet fails every attempt made too early.
         delay(600L * reconnectAttempts)
         if (!userStopped && _autoReconnect.value) startConnection(id)

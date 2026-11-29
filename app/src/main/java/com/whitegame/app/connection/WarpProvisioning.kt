@@ -9,6 +9,7 @@ import java.util.Locale
 import java.util.TimeZone
 import kotlin.io.encoding.Base64
 import kotlin.io.encoding.ExperimentalEncodingApi
+import com.whitegame.app.i18n.tr
 
 /** Consumer WARP registration. Only the public key leaves the device. No fabricated credentials. */
 object WarpProvisioning {
@@ -50,7 +51,7 @@ object WarpProvisioning {
                 when (status) {
                     429 -> "WARP registration rate limited. Try again later."
                     403 -> "Cloudflare refused registration. Import a provider config or try another network."
-                    else -> "WARP registration failed (HTTP $status). Try another network or import a config."
+                    else -> tr("WARP registration failed (HTTP %s). Try another network or import a config.", status)
                 }
             )
             val text = connection.inputStream.bufferedReader().use { reader ->

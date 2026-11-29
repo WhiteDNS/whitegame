@@ -21,6 +21,7 @@ import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import javax.inject.Inject
+import com.whitegame.app.i18n.tr
 
 @HiltViewModel
 class DnsViewModel @Inject constructor(
@@ -54,7 +55,7 @@ class DnsViewModel @Inject constructor(
 
     fun reloadFromAssets() {
         rows = assetLoader.loadDns().map { it.copy() }
-        updateMessage = "DNS list loaded · ${rows.size} entries"
+        updateMessage = tr("DNS list loaded · %s entries", rows.size)
     }
 
     var updating by mutableStateOf(false)
@@ -69,10 +70,10 @@ class DnsViewModel @Inject constructor(
             if (result.ok) {
                 reloadFromAssets()
                 nearest = emptyList()
-                updateMessage = result.message + if (result.version.isNotBlank()) " · v${result.version}" else ""
+                updateMessage = tr(result.message) + if (result.version.isNotBlank()) " · v${result.version}" else ""
             } else {
                 // keep current list; still reload assets as offline fallback notice
-                updateMessage = result.message + " · using local list (${rows.size})"
+                updateMessage = tr(result.message) + tr(" · using local list (%s)", rows.size)
             }
             updating = false
         }
@@ -104,7 +105,7 @@ class DnsViewModel @Inject constructor(
                 val updated = rows.map { it.copy() }.toMutableList()
                 for ((bi, batch) in updated.chunked(8).withIndex()) {
                     if (stopFlag || !isActive) break
-                    progress = "batch ${bi + 1} · ${batch.size} hosts"
+                    progress = tr("batch %s · %s hosts", bi + 1, batch.size)
                     val results = withContext(Dispatchers.IO) {
                         batch.map { d ->
                             async {
@@ -142,7 +143,7 @@ class DnsViewModel @Inject constructor(
                     .filter { it.pingMs != null }
                     .sortedBy { DnsData.distanceScore(it.pingMs, it.lossPct, it.jitterMs) }
                     .take(8)
-                progress = if (stopFlag) "stopped" else "done · ${updated.count { it.pingMs != null }} reachable"
+                progress = if (stopFlag) tr("stopped") else tr("done · %s reachable", updated.count { it.pingMs != null })
             } finally {
                 scanning = false
             }
@@ -157,7 +158,7 @@ class DnsViewModel @Inject constructor(
         }
         resultsRepo.saveDns(title, measured)
         refreshHistory()
-        saveMessage = "saved (${measured.size})"
+        saveMessage = tr("saved (%s)", measured.size)
     }
 
     fun deleteSnapshot(id: String) {
@@ -171,6 +172,6 @@ class DnsViewModel @Inject constructor(
         nearest = snap.items.filter { it.pingMs != null }
             .sortedBy { DnsData.distanceScore(it.pingMs, it.lossPct, it.jitterMs) }
             .take(8)
-        progress = "loaded: ${snap.title}"
+        progress = tr("loaded: %s", snap.title)
     }
 }

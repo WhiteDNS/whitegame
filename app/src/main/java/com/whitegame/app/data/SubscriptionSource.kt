@@ -9,6 +9,7 @@ import java.net.HttpURLConnection
 import java.net.URL
 import kotlin.io.encoding.Base64
 import kotlin.io.encoding.ExperimentalEncodingApi
+import com.whitegame.app.i18n.tr
 
 // Parses and downloads the same provider formats on Android and Windows.
 object SubscriptionSource {
@@ -57,7 +58,7 @@ object SubscriptionSource {
             if (count < 0) break
             out.write(buffer, 0, count)
         }
-        if (out.size() > limit && !truncate) error("Subscription is larger than ${limit / (1024 * 1024)} MB")
+        if (out.size() > limit && !truncate) error(tr("Subscription is larger than %s MB", limit / (1024 * 1024)))
         String(out.toByteArray(), 0, minOf(out.size(), limit), Charsets.UTF_8)
     }
 

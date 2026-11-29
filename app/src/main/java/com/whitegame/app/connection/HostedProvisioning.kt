@@ -6,6 +6,7 @@ import java.net.URI
 import java.net.URL
 import java.net.Inet6Address
 import java.net.InetAddress
+import com.whitegame.app.i18n.tr
 
 /** Enrolls a phone's public key on the user's own WireGuard host. */
 object HostedProvisioning {
@@ -55,7 +56,7 @@ object HostedProvisioning {
                 429 -> throw ConfigException("Enrollment rate limited. Try again later.")
                 503, 507 -> throw ConfigException("Server cannot provision a peer now. Check its WireGuard interface and address pool.")
                 in 300..399 -> throw ConfigException("Server redirected enrollment. Enter its final HTTPS base URL.")
-                else -> throw ConfigException("Server enrollment failed (HTTP $code)")
+                else -> throw ConfigException(tr("Server enrollment failed (HTTP %s)", code))
             }
             val response = connection.inputStream.bufferedReader(Charsets.UTF_8).use { reader ->
                 val data = CharArray(32769)
@@ -81,10 +82,10 @@ object HostedProvisioning {
                 throw ConfigException("Server returned a different device public key")
             fun values(key: String, required: Boolean = true): List<String> {
                 val array = response.optJSONArray(key)
-                if (array == null && required) throw ConfigException("Server response is missing $key")
+                if (array == null && required) throw ConfigException(tr("Server response is missing %s", key))
                 val items = array?.let { (0 until it.length()).map { i -> it.getString(i) } }.orEmpty()
                 if ((required && items.isEmpty()) || items.any { it.isBlank() || it.any { c -> c.isWhitespace() || c in "#;=,[]" } })
-                    throw ConfigException("Server returned invalid $key")
+                    throw ConfigException(tr("Server returned invalid %s", key))
                 return items
             }
             val addresses = values("addresses")
@@ -113,9 +114,9 @@ object HostedProvisioning {
             val serverKey = response.getString("server_public_key")
             Keys.toHex(serverKey)
             fun integer(key: String): Int {
-                val value = response.get(key) as? Number ?: throw ConfigException("Server returned invalid $key")
+                val value = response.get(key) as? Number ?: throw ConfigException(tr("Server returned invalid %s", key))
                 val result = value.toInt()
-                if (value.toDouble() != result.toDouble()) throw ConfigException("Server returned invalid $key")
+                if (value.toDouble() != result.toDouble()) throw ConfigException(tr("Server returned invalid %s", key))
                 return result
             }
             val mtu = integer("mtu")

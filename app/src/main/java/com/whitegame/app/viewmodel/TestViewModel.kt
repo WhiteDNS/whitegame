@@ -35,6 +35,7 @@ import kotlinx.coroutines.withTimeoutOrNull
 import java.io.IOException
 import javax.inject.Inject
 import kotlin.math.roundToLong
+import com.whitegame.app.i18n.tr
 
 @HiltViewModel
 class TestViewModel @Inject constructor(
@@ -115,13 +116,13 @@ class TestViewModel @Inject constructor(
                 for ((i, block) in blocks.withIndex()) {
                     ensureActive()
                     val position = "${i + 1}/${blocks.size}"
-                    status = "Preparing config $position…"
+                    status = tr("Preparing config %s…", position)
                     val results = testConfig(block, position, savedNames[block.trim()])
                     ensureActive()
                     results.forEach { output += it.copy(index = output.size + 1) }
                     nodes = output.toList()
                 }
-                status = if (output.isEmpty()) "No supported config found." else "Finished · ${output.size} results"
+                status = if (output.isEmpty()) "No supported config found." else tr("Finished · %s results", output.size)
             } catch (e: CancellationException) {
                 status = if (tunnelStarted) "Test stopped because a WhiteGame tunnel started." else "Test stopped."
                 throw e
@@ -140,7 +141,7 @@ class TestViewModel @Inject constructor(
         if (xray || wireGuard) {
             var node = ProxyNode(
                 0, if (wireGuard) "WireGuard" else "Xray", "", 0,
-                savedName ?: "Config ${position.substringBefore('/')}", "", "", "", isConfigTest = true
+                savedName ?: tr("Config %s", position.substringBefore('/')), "", "", "", isConfigTest = true
             )
             try {
                 val route = if (wireGuard) {
@@ -172,7 +173,7 @@ class TestViewModel @Inject constructor(
         }
 
         return ConfigParser.parseAll(block).map { node ->
-            status = "Checking endpoint $position…"
+            status = tr("Checking endpoint %s…", position)
             val result = withContext(Dispatchers.IO) { NetworkProber.probeTcp(node.host, node.port, 3, 2500) }
             node.copy(
                 rawPreview = "", tcpMs = result.avgMs, tcpLoss = result.lossPct,
@@ -198,7 +199,7 @@ class TestViewModel @Inject constructor(
                                 SpeedStage.DOWNLOAD -> "download speed"
                                 SpeedStage.UPLOAD -> "upload speed"
                             }
-                            status = "Measuring $metric · config $position"
+                            status = tr("Measuring %s · config %s", tr(metric), position)
                         }
                     }
                 }
@@ -218,9 +219,9 @@ class TestViewModel @Inject constructor(
         }
         val ping = result.latencyMs?.roundToLong()
         val metrics = buildList {
-            ping?.let { add("Ping: $it ms") }
-            result.downloadMbps?.let { add("Download: ${"%.2f".format(it)} Mbps") }
-            result.uploadMbps?.let { add("Upload: ${"%.2f".format(it)} Mbps") }
+            ping?.let { add(tr("Ping: %s ms", it)) }
+            result.downloadMbps?.let { add(tr("Download: %s Mbps", "%.2f".format(java.util.Locale.US, it))) }
+            result.uploadMbps?.let { add(tr("Upload: %s Mbps", "%.2f".format(java.util.Locale.US, it))) }
         }
         return node.copy(
             tlsMs = ping, tcpMs = ping, tcpJitter = result.jitterMs?.roundToLong(),
@@ -246,7 +247,7 @@ class TestViewModel @Inject constructor(
         }
         resultsRepo.saveProxy(title, nodes)
         refreshHistory()
-        saveMessage = "Saved ${nodes.size} results."
+        saveMessage = tr("Saved %s results.", nodes.size)
     }
 
     fun deleteSnapshot(id: String) {
@@ -258,6 +259,6 @@ class TestViewModel @Inject constructor(
         if (busy) return
         val snap = resultsRepo.loadProxy(id) ?: return
         nodes = snap.nodes
-        status = "Loaded ${snap.title}"
+        status = tr("Loaded %s", snap.title)
     }
 }

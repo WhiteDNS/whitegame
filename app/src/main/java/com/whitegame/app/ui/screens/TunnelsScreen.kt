@@ -40,7 +40,7 @@ import androidx.compose.material.icons.outlined.FileOpen
 import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Icon
-import androidx.compose.material3.Text
+import com.whitegame.app.ui.components.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -90,6 +90,7 @@ import com.whitegame.app.viewmodel.ConnectionViewModel
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import com.whitegame.app.i18n.tr
 
 @Composable
 fun TunnelsScreen(vm: ConnectionViewModel = hiltViewModel()) {
@@ -210,7 +211,7 @@ fun TunnelsScreen(vm: ConnectionViewModel = hiltViewModel()) {
                 )
             }
         } else {
-            SectionHeader("Saved", "${vm.tunnels.size} profile" + if (vm.tunnels.size == 1) "" else "s")
+            SectionHeader("Saved", if (vm.tunnels.size == 1) tr("1 profile") else tr("%s profiles", vm.tunnels.size))
             VSpace(Space.sm)
             RowGroup {
                 vm.tunnels.forEachIndexed { i, t ->
@@ -276,7 +277,7 @@ fun TunnelsScreen(vm: ConnectionViewModel = hiltViewModel()) {
         if (vm.subNodes.count { it.conf.isNotBlank() } > 1) {
             VSpace(Space.sm)
             SecondaryButton(
-                "Add all " + vm.subNodes.count { it.conf.isNotBlank() } + " as tunnels",
+                tr("Add all %s as tunnels", vm.subNodes.count { it.conf.isNotBlank() }),
                 onClick = { vm.importAllNodes() },
                 icon = Icons.Outlined.Add,
                 modifier = Modifier.fillMaxWidth(),
@@ -286,8 +287,7 @@ fun TunnelsScreen(vm: ConnectionViewModel = hiltViewModel()) {
         if (vm.subUrl.isBlank()) {
             VSpace(Space.sm)
             Notice(
-                "Paste your provider's link. Plain .conf text, sing-box JSON and base64 lists " +
-                    "all work; servers that come with keys can be added as tunnels in one tap."
+                "Paste your provider's link. Plain .conf text, sing-box JSON and base64 lists all work; servers that come with keys can be added as tunnels in one tap."
             )
         }
         if (vm.subMessage.isNotBlank()) {
@@ -344,7 +344,7 @@ fun TunnelsScreen(vm: ConnectionViewModel = hiltViewModel()) {
         if (visibleSubscriptionCount < vm.subNodes.size) {
             VSpace(Space.sm)
             SecondaryButton(
-                "Show more (" + visibleSubscriptionCount + " of " + vm.subNodes.size + ")",
+                tr("Show more (%s of %s)", visibleSubscriptionCount, vm.subNodes.size),
                 onClick = { visibleSubscriptionCount += 12 },
                 modifier = Modifier.fillMaxWidth(),
                 height = 44.dp
@@ -377,7 +377,7 @@ fun TunnelsScreen(vm: ConnectionViewModel = hiltViewModel()) {
             containerColor = PanelColor,
             titleContentColor = Trace,
             textContentColor = Trace2,
-            title = { Text("Delete " + target.name + "?", style = Type.title) },
+            title = { Text(tr("Delete %s?", target.name), style = Type.title) },
             text = { Text("The config and its private key are removed from this device. This cannot be undone.", style = Type.body) },
             confirmButton = {
                 TextButton(onClick = {
@@ -446,8 +446,8 @@ private fun TunnelRow(
                     maxLines = 1, overflow = TextOverflow.Ellipsis
                 )
             }
-            IconAction(Icons.Outlined.Edit, "Edit " + tunnel.name, onEdit)
-            IconAction(Icons.Outlined.Delete, "Delete " + tunnel.name, onDelete)
+            IconAction(Icons.Outlined.Edit, tr("Edit %s", tunnel.name), onEdit)
+            IconAction(Icons.Outlined.Delete, tr("Delete %s", tunnel.name), onDelete)
         }
 
         AnimatedVisibility(

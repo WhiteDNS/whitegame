@@ -11,6 +11,7 @@ import javax.swing.JPanel
 import javax.swing.JTextArea
 import javax.swing.JTextField
 import javax.swing.SwingUtilities
+import com.whitegame.app.i18n.tr
 
 internal class DesktopPages(
     private val ui: DesktopStyle,
@@ -65,8 +66,8 @@ internal class DesktopPages(
                 previousSamples = samples
                 val measured = samples.filterNotNull()
                 latency.text = metric(samples.lastOrNull(), "ms")
-                traceLegend.text = if (measured.isEmpty()) "LATENCY" else
-                    "MIN ${metric(measured.minOrNull(), "ms")} · AVG ${metric(measured.average(), "ms")} · MAX ${metric(measured.maxOrNull(), "ms")}"
+                traceLegend.text = if (measured.isEmpty()) tr("Latency").uppercase() else
+                    tr("MIN %s · AVG %s · MAX %s", metric(measured.minOrNull(), "ms"), metric(measured.average(), "ms"), metric(measured.maxOrNull(), "ms"))
                 trace.repaint()
             }
             val counters = state.session.ifEmpty {
@@ -89,7 +90,7 @@ internal class DesktopPages(
         updateSession(model)
         observeSession(::updateSession)
         val instrument = ui.box(ui.column(
-            ui.legend("•  ${model.phase.label}", stateTrace),
+            ui.legend("•  " + tr(model.phase.label), stateTrace),
             connectionTitle,
             trace,
             traceLegend
@@ -120,7 +121,7 @@ internal class DesktopPages(
                     ui.column(
                         ui.legend("Tunnel"),
                         ui.label(selected?.name ?: "None selected", ui.subtitle),
-                        ui.label(selected?.let { "${it.kind} · ${it.endpoint.ifBlank { "No endpoint" }}" }.orEmpty(), ui.monoSmall, ui.trace2)
+                        ui.label(selected?.let { "${it.kind} · ${it.endpoint.ifBlank { tr("No endpoint") }}" }.orEmpty(), ui.monoSmall, ui.trace2)
                     ),
                     ui.button("Choose", enabled = !isLive && idle) {
                         dialogs.chooseProfile(model.profiles, "Choose a tunnel") { dispatch(DesktopAction.SelectProfile(it.id)) }
@@ -169,7 +170,7 @@ internal class DesktopPages(
         )
         val saved = model.profiles.map(::profile)
         val profileList = ui.column(
-            ui.section("Saved", if (saved.size == 1) "1 profile" else "${saved.size} profiles"),
+            ui.section("Saved", if (saved.size == 1) "1 profile" else tr("%s profiles", saved.size)),
             controls,
             *saved.ifEmpty { listOf(ui.notice("Saved tunnel profiles will appear here.")) }.toTypedArray(),
             gap = DesktopSpace.md
@@ -250,7 +251,7 @@ internal class DesktopPages(
         val routing = if (profile.fullTunnel) "All traffic" else "Split by AllowedIPs"
         return ui.box(ui.column(
             header,
-            ui.label("${profile.kind} · $routing", ui.small, ui.trace3),
+            ui.label("${profile.kind} · ${tr(routing)}", ui.small, ui.trace3),
             ui.grid(*actions.toTypedArray()),
             export,
             gap = DesktopSpace.sm
@@ -372,14 +373,14 @@ internal class DesktopPages(
                     searchFromTop()
                     dispatch(DesktopAction.DiscoverGames)
                 },
-                ui.toggle(if (model.gamesScanned) "Installed only ($installedCount)" else "Installed only", drafts.installedOnly) {
+                ui.toggle(if (model.gamesScanned) tr("Installed only (%s)", installedCount) else "Installed only", drafts.installedOnly) {
                     drafts.installedOnly = it
                     searchFromTop()
                 }
             ),
             ui.legend("Search games"),
             search,
-            if (model.gamesScanned) ui.label("$installedCount installed games · ${model.games.size} titles", ui.small, ui.trace2)
+            if (model.gamesScanned) ui.label(tr("%s installed games · %s titles", installedCount, model.games.size), ui.small, ui.trace2)
             else ui.label("Installed games have not been scanned yet", ui.small, ui.trace2),
             gameList
         )
@@ -429,12 +430,12 @@ internal class DesktopPages(
             *model.reports.map { report ->
                 ui.box(ui.column(
                     ui.label(report.title, ui.subtitle),
-                    ui.label("${report.kind.label} · ${report.rows.size} results", ui.small, ui.trace2),
+                    ui.label(tr("%s · %s results", tr(report.kind.label), report.rows.size), ui.small, ui.trace2),
                     ui.grid(
                         ui.button("Copy") { dialogs.copy(report.rows.joinToString("\n\n", transform = ::asText)) },
                         ui.button("Load", enabled = idle) { loadReport(report) },
                         ui.button("Delete", enabled = idle) {
-                            if (dialogs.confirm("Delete ${report.title}?", "Delete report")) dispatch(DesktopAction.DeleteReport(report.id))
+                            if (dialogs.confirm(tr("Delete %s?", report.title), "Delete report")) dispatch(DesktopAction.DeleteReport(report.id))
                         }
                     )
                 ))
@@ -486,14 +487,14 @@ internal class DesktopPages(
 
     private fun asText(result: DesktopMeasurement): String = buildList {
         add(result.name)
-        if (result.status.isNotBlank()) add("Status: ${result.status}")
-        if (result.protocol.isNotBlank()) add("Protocol: ${result.protocol}")
-        if (result.endpoint.isNotBlank()) add("Endpoint: ${result.endpoint}")
-        result.latencyMs?.let { add("Latency: ${metric(it, "ms")}") }
-        result.jitterMs?.let { add("Jitter: ${metric(it, "ms")}") }
-        result.lossPercent?.let { add("Failed attempts: ${metric(it, "%")}") }
-        result.downloadMbps?.let { add("Download: ${metric(it, "Mbps")}") }
-        result.uploadMbps?.let { add("Upload: ${metric(it, "Mbps")}") }
+        if (result.status.isNotBlank()) add(tr("Status: %s", tr(result.status)))
+        if (result.protocol.isNotBlank()) add(tr("Protocol: %s", result.protocol))
+        if (result.endpoint.isNotBlank()) add(tr("Endpoint: %s", result.endpoint))
+        result.latencyMs?.let { add(tr("Latency: %s", metric(it, "ms"))) }
+        result.jitterMs?.let { add(tr("Jitter: %s", metric(it, "ms"))) }
+        result.lossPercent?.let { add(tr("Failed attempts: %s", metric(it, "%"))) }
+        result.downloadMbps?.let { add(tr("Download: %s", metric(it, "Mbps"))) }
+        result.uploadMbps?.let { add(tr("Upload: %s", metric(it, "Mbps"))) }
         if (result.detail.isNotBlank()) add(result.detail)
     }.joinToString("\n")
 

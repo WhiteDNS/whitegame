@@ -1,7 +1,14 @@
 package com.whitegame.app.ui.theme
 
+import android.app.Activity
 import android.content.Context
 import android.content.res.Configuration
+import com.whitegame.app.R
+import com.whitegame.app.i18n.Language
+import com.whitegame.app.i18n.Tr
+import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.text.font.Font
+import androidx.compose.ui.unit.LayoutDirection
 import android.provider.Settings
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
@@ -86,6 +93,22 @@ object ThemeMode {
     }
 }
 
+/** Interface language. Unset follows the device; the header switch pins it and restarts the screen. */
+object LanguageMode {
+    private fun prefs(context: Context) = context.getSharedPreferences("ui", Context.MODE_PRIVATE)
+
+    fun load(context: Context) {
+        Tr.language = Language.fromTag(prefs(context).getString("language", null)) ?: Language.system()
+    }
+
+    fun toggle(activity: Activity) {
+        val next = if (Tr.language == Language.PERSIAN) Language.ENGLISH else Language.PERSIAN
+        prefs(activity).edit().putString("language", next.tag).apply()
+        Tr.language = next
+        activity.recreate()
+    }
+}
+
 private val palette: Palette get() = if (ThemeMode.dark) DarkPalette else LightPalette
 
 // Getters, not values: every read goes through ThemeMode's state, so a toggle recomposes.
@@ -158,47 +181,63 @@ object Space {
 
 private val Mono = FontFamily.Monospace
 
+private val Vazirmatn = FontFamily(
+    Font(R.font.vazirmatn_regular, FontWeight.Normal),
+    Font(R.font.vazirmatn_medium, FontWeight.Medium),
+    Font(R.font.vazirmatn_semibold, FontWeight.SemiBold),
+    Font(R.font.vazirmatn_bold, FontWeight.Bold),
+    Font(R.font.vazirmatn_bold, FontWeight.ExtraBold),
+    Font(R.font.vazirmatn_bold, FontWeight.Black)
+)
+
+/** Persian text uses Vazirmatn; Latin keeps the system face. */
+private val Sans: FontFamily get() = if (Tr.isRtl) Vazirmatn else FontFamily.Default
+
+/** Arabic-script letters join, so tracking that suits Latin caps would break Persian words apart. */
+private fun track(latin: Float) = if (Tr.isRtl) 0.sp else latin.sp
+
 /**
- * Personality comes from treatment, not a downloaded face: extreme weights, extreme tracking,
- * and a strict split between mono (measured numbers) and sans (everything else).
+ * Personality comes from treatment: extreme weights, extreme tracking (Latin only), and a
+ * strict split between mono (measured numbers) and sans (everything else). Getters, so a
+ * language switch picks up the matching face.
  */
 object Type {
     /** The hero number. Tabular so it does not jitter as digits change. */
-    val readout = TextStyle(
+    val readout get() = TextStyle(
         fontFamily = Mono, fontWeight = FontWeight.Black,
         fontSize = 46.sp, letterSpacing = (-2).sp, lineHeight = 48.sp
     )
-    val readoutSm = TextStyle(
+    val readoutSm get() = TextStyle(
         fontFamily = Mono, fontWeight = FontWeight.Bold,
         fontSize = 26.sp, letterSpacing = (-1).sp, lineHeight = 28.sp
     )
-    val display = TextStyle(
-        fontWeight = FontWeight.ExtraBold, fontSize = 28.sp,
-        letterSpacing = (-0.8).sp, lineHeight = 32.sp
+    val display get() = TextStyle(
+        fontFamily = Sans, fontWeight = FontWeight.ExtraBold, fontSize = 28.sp,
+        letterSpacing = track(-0.8f), lineHeight = 36.sp
     )
-    val title = TextStyle(
-        fontWeight = FontWeight.Bold, fontSize = 19.sp,
-        letterSpacing = (-0.3).sp, lineHeight = 24.sp
+    val title get() = TextStyle(
+        fontFamily = Sans, fontWeight = FontWeight.Bold, fontSize = 19.sp,
+        letterSpacing = track(-0.3f), lineHeight = 26.sp
     )
-    val subtitle = TextStyle(
-        fontWeight = FontWeight.SemiBold, fontSize = 15.sp, lineHeight = 20.sp
+    val subtitle get() = TextStyle(
+        fontFamily = Sans, fontWeight = FontWeight.SemiBold, fontSize = 15.sp, lineHeight = 22.sp
     )
-    val body = TextStyle(fontWeight = FontWeight.Normal, fontSize = 14.sp, lineHeight = 20.sp)
-    val small = TextStyle(fontWeight = FontWeight.Normal, fontSize = 12.5.sp, lineHeight = 17.sp)
+    val body get() = TextStyle(fontFamily = Sans, fontWeight = FontWeight.Normal, fontSize = 14.sp, lineHeight = 22.sp)
+    val small get() = TextStyle(fontFamily = Sans, fontWeight = FontWeight.Normal, fontSize = 12.5.sp, lineHeight = 19.sp)
 
     /** The signature label. Panel legends on real instruments are engraved in caps. */
-    val legend = TextStyle(
-        fontWeight = FontWeight.Bold, fontSize = 10.5.sp,
-        letterSpacing = 1.4.sp, lineHeight = 14.sp
+    val legend get() = TextStyle(
+        fontFamily = Sans, fontWeight = FontWeight.Bold, fontSize = if (Tr.isRtl) 11.5.sp else 10.5.sp,
+        letterSpacing = track(1.4f), lineHeight = 16.sp
     )
-    val mono = TextStyle(
+    val mono get() = TextStyle(
         fontFamily = Mono, fontWeight = FontWeight.Medium, fontSize = 13.sp, lineHeight = 18.sp
     )
-    val monoSm = TextStyle(
+    val monoSm get() = TextStyle(
         fontFamily = Mono, fontWeight = FontWeight.Medium, fontSize = 11.sp, lineHeight = 15.sp
     )
-    val button = TextStyle(
-        fontWeight = FontWeight.Bold, fontSize = 15.sp, letterSpacing = 0.2.sp
+    val button get() = TextStyle(
+        fontFamily = Sans, fontWeight = FontWeight.Bold, fontSize = 15.sp, letterSpacing = track(0.2f)
     )
 }
 
@@ -224,7 +263,7 @@ private fun scheme() = (if (ThemeMode.dark) darkColorScheme() else lightColorSch
     onError = Ink
 )
 
-private val M3Typography = Typography(
+private fun m3Typography() = Typography(
     headlineLarge = Type.display,
     titleLarge = Type.title,
     titleMedium = Type.subtitle,
@@ -242,7 +281,10 @@ fun WhiteGameTheme(content: @Composable () -> Unit) {
             Settings.Global.getFloat(context.contentResolver, Settings.Global.ANIMATOR_DURATION_SCALE, 1f) > 0f
         }.getOrDefault(true)
     }
-    CompositionLocalProvider(LocalAnimationsEnabled provides animate) {
-        MaterialTheme(colorScheme = scheme(), typography = M3Typography, content = content)
+    CompositionLocalProvider(
+        LocalAnimationsEnabled provides animate,
+        LocalLayoutDirection provides if (Tr.isRtl) LayoutDirection.Rtl else LayoutDirection.Ltr
+    ) {
+        MaterialTheme(colorScheme = scheme(), typography = m3Typography(), content = content)
     }
 }

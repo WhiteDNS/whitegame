@@ -2,6 +2,7 @@ package com.whitegame.desktop
 
 import java.nio.file.Files
 import java.nio.file.Path
+import com.whitegame.app.i18n.tr
 
 internal object DesktopPlatform {
     val linux = System.getProperty("os.name").startsWith("Linux", ignoreCase = true)
@@ -62,5 +63,5 @@ internal object DesktopEngines {
 
     fun linuxExecutable(name: String): Path = listOf("/usr/bin", "/usr/sbin", "/usr/local/bin", "/usr/local/sbin")
         .map { Path.of(it, name) }.firstOrNull { Files.isRegularFile(it) && Files.isExecutable(it) }
-        ?: error("Install $name to use this feature on Linux.")
+        ?: error(tr("Install %s to use this feature on Linux.", name))
 }

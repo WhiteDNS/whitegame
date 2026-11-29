@@ -5,7 +5,11 @@ import java.awt.BorderLayout
 import java.awt.Color
 import java.awt.Cursor
 import java.awt.Dimension
+import com.whitegame.app.i18n.Tr
+import com.whitegame.app.i18n.hasPersian
+import com.whitegame.app.i18n.tr
 import java.awt.Component
+import java.awt.ComponentOrientation
 import java.awt.Font
 import java.awt.GradientPaint
 import java.awt.Graphics
@@ -69,16 +73,41 @@ internal class DesktopStyle(val dark: Boolean) {
     private val glassEdge = Color(if (dark) 0x2EE4EEE9 else -0x0D000001, true)
     private val bevel = Color(if (dark) 0x38FFFFFF else -0x1, true)
     private val glow = Color(if (dark) 0x473FBE90 else 0x384BAE87, true)
-    val brand = Font(sans, Font.BOLD, 28)
-    val title = Font(sans, Font.BOLD, 19)
-    val subtitle = Font(sans, Font.BOLD, 15)
-    val body = Font(sans, Font.PLAIN, 14)
-    val small = Font(sans, Font.PLAIN, 12)
-    val buttonFont = Font(sans, Font.BOLD, 14)
+    /** Fixed at construction; a language switch builds a new style, like a theme switch. */
+    val rtl = Tr.isRtl
+    private val face = if (rtl) persian else sans
+    // Persian glyphs sit smaller than Latin at the same point size.
+    private val bump = if (rtl) 1 else 0
+    val brand = Font(face, Font.BOLD, 28)
+    val title = Font(face, Font.BOLD, 19)
+    val subtitle = Font(face, Font.BOLD, 15 + bump)
+    val body = Font(face, Font.PLAIN, 14 + bump)
+    val small = Font(face, Font.PLAIN, 12 + bump)
+    val buttonFont = Font(face, Font.BOLD, 14 + bump)
     val mono = Font(monoFamily, Font.PLAIN, 13)
     val monoSmall = mono.deriveFont(11f)
     val readout = mono.deriveFont(Font.BOLD, 46f)
-    private val legendFont = Font(sans, Font.BOLD, 10).deriveFont(mapOf(TextAttribute.TRACKING to 0.10f))
+    // Letter tracking would split joined Persian letters apart.
+    private val legendFont = Font(face, Font.BOLD, 10 + bump)
+        .let { if (rtl) it else it.deriveFont(mapOf(TextAttribute.TRACKING to 0.10f)) }
+    val orientation: ComponentOrientation =
+        if (rtl) ComponentOrientation.RIGHT_TO_LEFT else ComponentOrientation.LEFT_TO_RIGHT
+
+    /** After orienting a tree for Persian, keep configs, addresses and numbers left to right. */
+    fun orient(root: Component) {
+        root.applyComponentOrientation(orientation)
+        if (rtl) keepLtr(root)
+    }
+
+    private fun keepLtr(component: Component) {
+        if ((component as? JComponent)?.getClientProperty(LTR) == true) {
+            component.applyComponentOrientation(ComponentOrientation.LEFT_TO_RIGHT)
+            return
+        }
+        (component as? java.awt.Container)?.components?.forEach(::keepLtr)
+    }
+
+    private fun <T : JComponent> T.ltr(): T = apply { putClientProperty(LTR, true) }
 
     private fun color(darkRgb: Int, lightRgb: Int) = Color(if (dark) darkRgb else lightRgb)
 
@@ -114,21 +143,29 @@ internal class DesktopStyle(val dark: Boolean) {
         brush.drawLine((radius / 2).toInt(), 1, (shape.bounds.width - radius / 2).toInt(), 1)
     }
 
+    /** Text is translated here, so pages pass English; data without a translation shows as is. */
     fun label(value: String, font: Font = body, foreground: Color = trace) = JLabel().apply {
         putClientProperty("html.disable", true)
-        text = value
-        this.font = font
+        text = tr(value)
+        this.font = fit(text, font)
         this.foreground = foreground
+        if (font.family == mono.family && !hasPersian(text)) ltr()
     }
 
-    fun legend(value: String, foreground: Color = trace2) = label(value.uppercase(Locale.ROOT), legendFont, foreground)
+    /** Mono faces have no Persian glyphs; Persian text in a mono slot uses the interface face instead. */
+    fun fit(text: String, font: Font): Font =
+        if (font.family == mono.family && hasPersian(text))
+            Font(persian, font.style, font.size + 1)
+        else font
+
+    fun legend(value: String, foreground: Color = trace2) = label(tr(value).uppercase(Locale.ROOT), legendFont, foreground)
 
     fun column(vararg children: JComponent, gap: Int = DesktopSpace.sm) = JPanel().apply {
         isOpaque = false
         layout = BoxLayout(this, BoxLayout.Y_AXIS)
         children.forEachIndexed { index, child ->
             if (index != 0) add(Box.createVerticalStrut(gap))
-            child.alignmentX = JComponent.LEFT_ALIGNMENT
+            child.alignmentX = if (rtl) JComponent.RIGHT_ALIGNMENT else JComponent.LEFT_ALIGNMENT
             add(child)
         }
     }
@@ -155,7 +192,7 @@ internal class DesktopStyle(val dark: Boolean) {
         JPanel(BorderLayout(gap, 0)).apply {
             isOpaque = false
             add(left, BorderLayout.CENTER)
-            add(trailing, BorderLayout.EAST)
+            add(trailing, BorderLayout.LINE_END)
             maximumSize = Dimension(Int.MAX_VALUE, preferredSize.height)
         }
 
@@ -186,7 +223,7 @@ internal class DesktopStyle(val dark: Boolean) {
         if (description.isBlank()) column(legend(title), gap = DesktopSpace.xs)
         else column(legend(title), label(description, small, trace3), gap = DesktopSpace.xs)
 
-    fun paragraph(value: String, rows: Int = 2, foreground: Color = trace2) = JTextArea(value, rows, 20).apply {
+    fun paragraph(value: String, rows: Int = 2, foreground: Color = trace2) = JTextArea(tr(value), rows, 20).apply {
         isEditable = false
         isFocusable = false
         isOpaque = false
@@ -218,7 +255,7 @@ internal class DesktopStyle(val dark: Boolean) {
         object : JButton() {
             init {
                 putClientProperty("html.disable", true)
-                text = value
+                text = tr(value)
                 font = buttonFont
                 foreground = if (primary) onAccent else trace
                 isContentAreaFilled = false
@@ -262,7 +299,7 @@ internal class DesktopStyle(val dark: Boolean) {
         }
 
     fun toggle(value: String, selected: Boolean, enabled: Boolean = true, action: (Boolean) -> Unit) =
-        JCheckBox(value, selected).apply {
+        JCheckBox(tr(value), selected).apply {
             isOpaque = false
             isEnabled = enabled
             foreground = trace
@@ -310,6 +347,7 @@ internal class DesktopStyle(val dark: Boolean) {
     }
 
     private fun applyFieldStyle(field: JTextComponent) {
+        field.ltr()
         field.background = inset
         field.foreground = trace
         field.caretColor = accent
@@ -371,16 +409,25 @@ internal class DesktopStyle(val dark: Boolean) {
 
     /** Segment inside a glass track; the active one is filled emerald. */
     fun tab(value: String, active: Boolean, navigate: () -> Unit): JComponent = navButton(value, active, navigate) { brush, w, h ->
-        brush.font = buttonFont.deriveFont(13f)
-        brush.drawString(value, (w - brush.fontMetrics.stringWidth(value)) / 2, (h + brush.fontMetrics.ascent - brush.fontMetrics.descent) / 2)
+        val text = tr(value)
+        brush.font = buttonFont.deriveFont(13f + bump)
+        brush.drawString(text, (w - brush.fontMetrics.stringWidth(text)) / 2, (h + brush.fontMetrics.ascent - brush.fontMetrics.descent) / 2)
     }.apply { preferredSize = Dimension(96, 36) }
 
     /** Side-rail destination with a drawn icon, so it renders the same on Windows and Linux. */
     fun railItem(value: String, icon: DesktopIcon, active: Boolean, navigate: () -> Unit): JComponent =
-        navButton(value, active, navigate) { brush, _, h ->
-            drawIcon(brush, icon, 14, (h - 18) / 2)
-            brush.font = buttonFont.deriveFont(if (active) Font.BOLD else Font.PLAIN, 14f)
-            brush.drawString(value, 44, (h + brush.fontMetrics.ascent - brush.fontMetrics.descent) / 2)
+        navButton(value, active, navigate) { brush, w, h ->
+            val text = tr(value)
+            brush.font = buttonFont.deriveFont(if (active) Font.BOLD else Font.PLAIN, 14f + bump)
+            val baseline = (h + brush.fontMetrics.ascent - brush.fontMetrics.descent) / 2
+            // Persian mirrors the row: icon on the right, label right-aligned before it.
+            if (rtl) {
+                drawIcon(brush, icon, w - 32, (h - 18) / 2)
+                brush.drawString(text, w - 44 - brush.fontMetrics.stringWidth(text), baseline)
+            } else {
+                drawIcon(brush, icon, 14, (h - 18) / 2)
+                brush.drawString(text, 44, baseline)
+            }
         }.apply {
             preferredSize = Dimension(176, 44)
             maximumSize = Dimension(Int.MAX_VALUE, 44)
@@ -394,8 +441,8 @@ internal class DesktopStyle(val dark: Boolean) {
                 isFocusPainted = false
                 isRolloverEnabled = true
                 margin = Insets(0, 0, 0, 0)
-                toolTipText = value
-                getAccessibleContext().accessibleName = value
+                toolTipText = tr(value)
+                getAccessibleContext().accessibleName = tr(value)
                 cursor = Cursor.getPredefinedCursor(Cursor.HAND_CURSOR)
                 addActionListener { navigate() }
             }
@@ -487,6 +534,22 @@ internal class DesktopStyle(val dark: Boolean) {
 
         // Segoe UI ships with Windows; the rest are common Linux desktop faces.
         val sans by lazy { pick("Segoe UI", "Inter", "Noto Sans", "Ubuntu", "Cantarell", "DejaVu Sans", fallback = Font.SANS_SERIF) }
+
+        /** Bundled Vazirmatn, so Persian looks the same on every Windows and Linux machine. */
+        val persian: String by lazy {
+            val loaded = listOf("regular", "medium", "semibold", "bold").mapNotNull { weight ->
+                runCatching {
+                    DesktopStyle::class.java.getResourceAsStream("/font/vazirmatn_$weight.ttf")!!.use { stream ->
+                        Font.createFont(Font.TRUETYPE_FONT, stream).also {
+                            GraphicsEnvironment.getLocalGraphicsEnvironment().registerFont(it)
+                        }
+                    }
+                }.getOrNull()
+            }
+            loaded.firstOrNull()?.family ?: sans
+        }
+
+        const val LTR = "whitegame.ltr"
         val monoFamily by lazy { pick("Cascadia Mono", "Consolas", "JetBrains Mono", "Ubuntu Mono", "DejaVu Sans Mono", fallback = Font.MONOSPACED) }
     }
 }

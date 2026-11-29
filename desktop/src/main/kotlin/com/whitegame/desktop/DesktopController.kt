@@ -1,6 +1,9 @@
 package com.whitegame.desktop
 
 import com.whitegame.app.connection.AwgConfig
+import com.whitegame.app.i18n.Language
+import com.whitegame.app.i18n.Tr
+import com.whitegame.app.i18n.tr
 import com.whitegame.app.connection.ConfigException
 import com.whitegame.app.connection.EnrollmentKey
 import com.whitegame.app.connection.HostedProvisioning
@@ -36,6 +39,11 @@ internal class DesktopController(
     private val store: DesktopStore,
     private val releaseInstance: () -> Unit
 ) : DesktopActions {
+    init {
+        // Before any window text is built.
+        Tr.language = Language.fromTag(store.string("language")) ?: Language.system()
+    }
+
     private val scope = CoroutineScope(SupervisorJob() + SwingDispatcher)
     private val tunnels = DesktopPlatform.network(store.directory.resolve("network"))
     private val window = DesktopWindow(this)
@@ -96,13 +104,18 @@ internal class DesktopController(
             }
             else -> Unit
         }
-        if (operation?.isActive == true && action !is DesktopAction.Theme) {
+        if (operation?.isActive == true && action !is DesktopAction.Theme && action !is DesktopAction.SetLanguage) {
             if (action is DesktopAction.SaveProfile) action.complete?.invoke("Wait for the current operation to finish.")
             return
         }
         try {
             when (action) {
                 is DesktopAction.Theme -> preference("dark", action.dark) { copy(dark = action.dark) }
+                is DesktopAction.SetLanguage -> {
+                    store.put("language" to action.language.tag)
+                    Tr.language = action.language
+                    update { copy(language = action.language) }
+                }
                 is DesktopAction.SelectProfile -> {
                     if (state.profiles.any { it.id == action.id }) {
                         store.put("selectedId" to action.id)
@@ -151,7 +164,7 @@ internal class DesktopController(
                     catalog = withContext(Dispatchers.IO) { WindowsCatalog.refresh(store.directory, action.url) }
                     preference("catalogUrl", action.url.trim()) { copy(catalogUrl = action.url.trim()) }
                     presentGames()
-                    notice("Loaded ${catalog.size} games.")
+                    notice(tr("Loaded %s games.", catalog.size))
                 }
                 is DesktopAction.CreateWarp -> run("Registering a WARP profile…") { createWarp(action.testEndpoints) }
                 is DesktopAction.ScanEndpoints -> run("Testing WireGuard endpoints…") {
@@ -164,12 +177,12 @@ internal class DesktopController(
                     subscriptions = withContext(Dispatchers.IO) { SubscriptionSource.download(url) }
                     preference("subscriptionUrl", url) { copy(subscriptionUrl = url) }
                     presentSubscriptions()
-                    notice("Loaded ${subscriptions.size} subscription entries.")
+                    notice(tr("Loaded %s subscription entries.", subscriptions.size))
                 }
                 DesktopAction.RankSubscription -> run("Ranking subscription…") {
                     disconnectedForTest()
                     subscriptions = DesktopProbes.rankSubscription(subscriptions) { tested, total ->
-                        progress("Testing subscription · $tested/$total")
+                        progress(tr("Testing subscription · %s/%s", tested, total))
                     }
                     presentSubscriptions()
                 }
@@ -286,7 +299,7 @@ internal class DesktopController(
                 connectionSince = connectionSince.takeIf { nextPhase.isLive },
                 latencyHistory = if (sample && status.connected) (latencyHistory + ping).takeLast(40) else latencyHistory,
                 session = listOf(
-                    DesktopField("Handshake", status.lastHandshakeSeconds?.let { "$it s ago" } ?: "—"),
+                    DesktopField("Handshake", status.lastHandshakeSeconds?.let { tr("%s s ago", it) } ?: "—"),
                     DesktopField("Downloaded", status.rxBytes?.let(::formatBytes) ?: "—"),
                     DesktopField("Uploaded", status.txBytes?.let(::formatBytes) ?: "—")
                 )
@@ -319,11 +332,11 @@ internal class DesktopController(
         for ((index, entry) in entries.withIndex()) {
             val id = "config-$index"
             val profile = runCatching { desktopProfile(entry, savedNames[entry.trim()]?.name.orEmpty(), id) }.getOrNull()
-            val name = profile?.name ?: "Config ${index + 1}"
+            val name = profile?.name ?: tr("Config %s", index + 1)
             val row = try {
                 if (profile == null) throw ConfigException("This profile could not be read.")
                 DesktopProbes.configSpeed(profile.config) { stage, _ ->
-                    progress("${stage.label} · ${index + 1}/${entries.size}")
+                    progress(tr("%s · %s/%s", tr(stage.label), index + 1, entries.size))
                 }.row(id, name, profile.endpoint, profile.kind)
             } catch (e: CancellationException) {
                 throw e
@@ -356,7 +369,7 @@ internal class DesktopController(
     }
 
     private suspend fun measureResolvers(resolvers: List<DnsItem>): List<DnsItem> =
-        DesktopProbes.dns(resolvers) { tested, total -> progress("Measuring resolvers · $tested/$total") }
+        DesktopProbes.dns(resolvers) { tested, total -> progress(tr("Measuring resolvers · %s/%s", tested, total)) }
 
     private fun updateDns(results: List<DnsItem>, merge: Boolean) {
         val rows = results.map { resolver ->
@@ -385,7 +398,7 @@ internal class DesktopController(
         val next = if (action.id == null) previous + resolver
             else previous.map { if (it.id == resolver.id) resolver else it }
         setCustomResolvers(next)
-        notice("Saved ${resolver.name}.")
+        notice(tr("Saved %s.", resolver.name))
     }
 
     private fun deleteDnsResolver(id: String) {
@@ -433,7 +446,7 @@ internal class DesktopController(
             }
             preference("preferredDns", resolver) { copy(preferredDns = resolver) }
         }
-        notice(if (address == null) "Restored the default DNS settings." else "Using DNS $address.")
+        notice(if (address == null) "Restored the default DNS settings." else tr("Using DNS %s.", address))
     }
 
     private suspend fun discoverGames() {
@@ -470,8 +483,8 @@ internal class DesktopController(
             throw e
         }
         presentGameTests(game, result)
-        val message = result.recommendedRoute?.let { "Best measured route · $it" } ?: "No game endpoint answered."
-        notice(if (compare && state.phase.isLive) "$message. Disconnect the tunnel to compare saved profiles." else message)
+        val message = result.recommendedRoute?.let { tr("Best measured route · %s", it) } ?: tr("No game endpoint answered.")
+        notice(if (compare && state.phase.isLive) tr("%s. Disconnect the tunnel to compare saved profiles.", message) else message)
     }
 
     private fun presentGameTests(game: WindowsGame, result: GameTest, measuring: Boolean = false) = update {
@@ -482,7 +495,7 @@ internal class DesktopController(
                 else -> "No response"
             }
             val detail = buildString {
-                append("${game.title} · ${route.stats.successful} of ${route.stats.attempts} probes responded")
+                append(tr("%s · %s of %s probes responded", game.title, route.stats.successful, route.stats.attempts))
                 if (!measuring && route.error != null) append("\n${route.error}")
             }
             DesktopMeasurement("game-$index", route.label, result.host, "HTTPS", route.stats.latencyMs?.toDouble(),
@@ -513,7 +526,7 @@ internal class DesktopController(
     private suspend fun scanEndpoints(profile: DesktopProfile, endpoints: String) {
         disconnectedForTest()
         val results = DesktopProbes.endpoints(profile.config, endpoints) { index, total, endpoint ->
-            progress("Testing WireGuard endpoint $index/$total · $endpoint")
+            progress(tr("Testing WireGuard endpoint %s/%s · %s", index, total, endpoint))
         }
         endpointProfile = profile
         update { copy(endpointTests = results.map {
@@ -530,7 +543,7 @@ internal class DesktopController(
         val config = AwgConfig.parse(profile.config)
         val updated = config.copy(peers = listOf(config.peers.single().copy(endpoint = endpoint)))
         endpointProfile = saveProfile(updated.toConfText(), profile.name, profile.id)
-        notice("Saved endpoint $endpoint.")
+        notice(tr("Saved endpoint %s.", endpoint))
     }
 
     private suspend fun enroll(action: DesktopAction.Enroll) {
@@ -592,7 +605,7 @@ internal class DesktopController(
         val next = if (state.profiles.none { it.id == profile.id }) state.profiles + profile
             else state.profiles.map { if (it.id == profile.id) profile else it }
         store.saveProfiles(next, profile.id)
-        update { copy(profiles = next, selectedId = profile.id, notice = "Saved ${profile.name}.") }
+        update { copy(profiles = next, selectedId = profile.id, notice = tr("Saved %s.", profile.name)) }
         return profile
     }
 
@@ -612,7 +625,7 @@ internal class DesktopController(
         }
         require(accepted > 0) { "No valid WireGuard or Xray profiles were found." }
         store.saveProfiles(next, selected)
-        update { copy(profiles = next, selectedId = selected, notice = "Imported $accepted of ${configs.size} profiles.") }
+        update { copy(profiles = next, selectedId = selected, notice = tr("Imported %s of %s profiles.", accepted, configs.size)) }
     }
 
     private fun deleteProfile(id: String) {
@@ -632,7 +645,7 @@ internal class DesktopController(
         }
         require(rows.isNotEmpty()) { "Run a test before saving its report." }
         val date = LocalDateTime.now().format(DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm"))
-        val next = listOf(DesktopReport(UUID.randomUUID().toString(), kind, "${kind.label} · $date", rows)) + state.reports
+        val next = listOf(DesktopReport(UUID.randomUUID().toString(), kind, "${tr(kind.label)} · $date", rows)) + state.reports
         store.saveReports(next)
         update { copy(reports = next, notice = "Report saved.") }
     }
@@ -645,7 +658,7 @@ internal class DesktopController(
                 DesktopReportKind.CONFIGS -> copy(configTests = report.rows)
                 DesktopReportKind.GAMES -> copy(gameTests = report.rows)
                 DesktopReportKind.SPEED -> copy(speed = report.rows.firstOrNull())
-            }.copy(notice = "Loaded ${report.title}.")
+            }.copy(notice = tr("Loaded %s.", report.title))
         }
     }
 

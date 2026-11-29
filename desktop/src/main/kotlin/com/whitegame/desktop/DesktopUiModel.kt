@@ -1,5 +1,7 @@
 package com.whitegame.desktop
 
+import com.whitegame.app.i18n.Language
+import com.whitegame.app.i18n.Tr
 import java.text.NumberFormat
 
 internal fun interface DesktopActions {
@@ -8,6 +10,7 @@ internal fun interface DesktopActions {
 
 internal sealed interface DesktopAction {
     data class Theme(val dark: Boolean) : DesktopAction
+    data class SetLanguage(val language: Language) : DesktopAction
     data class SelectProfile(val id: String) : DesktopAction
     data class SaveProfile @JvmOverloads constructor(
         val name: String,
@@ -113,6 +116,7 @@ internal data class DesktopReport(
 
 internal data class DesktopState(
     val dark: Boolean = true,
+    val language: Language = Tr.language,
     val profiles: List<DesktopProfile> = emptyList(),
     val selectedId: String? = null,
     val activeId: String? = null,

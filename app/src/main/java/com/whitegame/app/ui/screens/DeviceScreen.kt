@@ -26,7 +26,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.PhoneAndroid
-import androidx.compose.material3.Text
+import com.whitegame.app.ui.components.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -70,6 +70,7 @@ import kotlinx.coroutines.withContext
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+import com.whitegame.app.i18n.tr
 
 private val SECTIONS = listOf("Report", "History")
 
@@ -157,7 +158,7 @@ private fun ReportSection(vm: ConnectionViewModel = hiltViewModel()) {
                 RowGroup {
                     DataRow("Live ping", (r.livePingMs?.toString() ?: "--") + " ms")
                     Hairline()
-                    DataRow("Average ping", (r.avgPingMs?.toString() ?: "--") + " ms · " + r.latencyLabel)
+                    DataRow("Average ping", (r.avgPingMs?.toString() ?: "--") + " ms · " + tr(r.latencyLabel))
                     Hairline()
                     DataRow(
                         "Samples",
@@ -249,7 +250,7 @@ private fun HistorySection(
                         appendLine(snap.title)
                         appendLine(fmt.format(Date(snap.timestamp)))
                         snap.items.filter { it.pingMs != null }.sortedBy { it.pingMs }.forEach { d ->
-                            appendLine(d.provider + " " + d.ip + " · " + d.pingMs + "ms ±" + (d.jitterMs ?: 0) + " loss " + (d.lossPct ?: 0) + "% · " + d.status)
+                            appendLine(d.provider + " " + d.ip + " · " + d.pingMs + "ms ±" + (d.jitterMs ?: 0) + " loss " + (d.lossPct ?: 0) + "% · " + tr(d.status))
                         }
                     }
                     HistoryCard(
@@ -373,8 +374,7 @@ private suspend fun buildDeviceReport(ctx: Context): DeviceReport {
     if (caps == null) {
         advice += "Connect to a network to measure latency."
     } else {
-        advice += "Path is " + networkType.lowercase() + " with " + (avg?.toString() ?: "--") +
-            "ms average and " + loss + "% loss."
+        advice += tr("Path is %s with %sms average and %s%% loss.", tr(networkType).lowercase(), avg?.toString() ?: "--", loss)
         if ((avg ?: 0) > 100) advice += "Base latency is high before any tunnel — prefer a nearby server region."
         if (loss >= 20) advice += "Packets are being dropped on this path; expect rubber-banding."
         if (loss < 5 && (avg ?: 999) < 70) advice += "This path is good enough for competitive play as-is."

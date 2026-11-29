@@ -10,6 +10,7 @@ import java.nio.file.Files
 import java.nio.file.Path
 import java.util.Locale
 import java.util.concurrent.TimeUnit
+import com.whitegame.app.i18n.tr
 
 internal data class WindowsGame(val id: String, val title: String, val category: String, val hosts: List<String>)
 internal data class InstalledDesktopGame(val title: String, val source: String, val knownOnly: Boolean = false)
@@ -35,7 +36,7 @@ internal object WindowsCatalog {
             instanceFollowRedirects = false
         }
         val text = try {
-            require(connection.responseCode in 200..299) { "Catalog request returned HTTP ${connection.responseCode}." }
+            require(connection.responseCode in 200..299) { tr("Catalog request returned HTTP %s.", connection.responseCode) }
             val bytes = connection.inputStream.use { it.readNBytes(CATALOG_LIMIT + 1) }
             require(bytes.size <= CATALOG_LIMIT) { "Catalog exceeds 2 MB." }
             bytes.toString(Charsets.UTF_8)

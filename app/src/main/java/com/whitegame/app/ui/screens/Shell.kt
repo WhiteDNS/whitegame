@@ -28,9 +28,15 @@ import androidx.compose.material.icons.outlined.PhoneAndroid
 import androidx.compose.material.icons.outlined.Bolt
 import androidx.compose.material.icons.outlined.DarkMode
 import androidx.compose.material.icons.outlined.LightMode
+import androidx.compose.material.icons.outlined.Translate
+import android.app.Activity
+import com.whitegame.app.i18n.Language
+import com.whitegame.app.i18n.Tr
+import com.whitegame.app.i18n.tr
+import com.whitegame.app.ui.theme.LanguageMode
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Scaffold
-import androidx.compose.material3.Text
+import com.whitegame.app.ui.components.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.compositionLocalOf
@@ -158,7 +164,7 @@ private fun RowScope.NavItem(destination: Destination, selected: Boolean, onClic
         Icon(destination.icon, null, Modifier.size(20.dp), tint = tint)
         Spacer(Modifier.height(2.dp))
         Text(
-            destination.label, color = tint, maxLines = 1,
+            tr(destination.label), color = tint, maxLines = 1,
             style = com.whitegame.app.ui.theme.Type.small.copy(
                 fontSize = 11.sp, fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium
             )
@@ -176,15 +182,20 @@ fun ScreenHeader(
 ) {
     Row(modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
         Column(Modifier.weight(1f)) {
-            Text(title, color = Trace, style = com.whitegame.app.ui.theme.Type.display)
+            Text(tr(title), color = Trace, style = com.whitegame.app.ui.theme.Type.display)
             Spacer(Modifier.height(4.dp))
-            Text(subtitle, color = Trace3, style = com.whitegame.app.ui.theme.Type.small)
+            Text(tr(subtitle), color = Trace3, style = com.whitegame.app.ui.theme.Type.small)
         }
         if (trailing != null) {
             Spacer(Modifier.width(12.dp))
             trailing()
         }
         val context = LocalContext.current
+        IconAction(
+            Icons.Outlined.Translate,
+            if (Tr.language == Language.PERSIAN) "Switch to English" else "Switch to Persian",
+            onClick = { (context as? Activity)?.let(LanguageMode::toggle) }
+        )
         IconAction(
             if (ThemeMode.dark) Icons.Outlined.LightMode else Icons.Outlined.DarkMode,
             if (ThemeMode.dark) "Switch to day mode" else "Switch to dark mode",

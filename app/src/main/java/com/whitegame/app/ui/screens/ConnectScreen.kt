@@ -34,7 +34,7 @@ import androidx.compose.material.icons.outlined.Bolt
 import androidx.compose.material.icons.outlined.ExpandMore
 import androidx.compose.material.icons.outlined.PowerSettingsNew
 import androidx.compose.material3.Icon
-import androidx.compose.material3.Text
+import com.whitegame.app.ui.components.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -81,6 +81,7 @@ import com.whitegame.app.ui.theme.Trace3
 import com.whitegame.app.ui.theme.Type
 import com.whitegame.app.viewmodel.ConnectionViewModel
 import kotlinx.coroutines.delay
+import com.whitegame.app.i18n.tr
 
 @Composable
 fun ConnectScreen(
@@ -183,9 +184,10 @@ fun ConnectScreen(
         if (!vm.engineAvailable && vm.selected?.isXray != true) {
             VSpace(Space.md)
             Notice(
-                "The tunnel engine did not load on this device (" +
-                    (android.os.Build.SUPPORTED_ABIS.firstOrNull() ?: "unknown ABI") +
-                    "), so connecting is unavailable. Reinstalling the app usually restores it.",
+                tr(
+                    "The tunnel engine did not load on this device (%s), so connecting is unavailable. Reinstalling the app usually restores it.",
+                    android.os.Build.SUPPORTED_ABIS.firstOrNull() ?: tr("unknown ABI")
+                ),
                 emphasis = true
             )
         }
@@ -212,7 +214,7 @@ fun ConnectScreen(
         }
         vm.bestDns.firstOrNull()?.let { dns ->
             VSpace(Space.sm)
-            SecondaryButton("Apply recommended DNS | " + dns.ip,
+            SecondaryButton(tr("Apply recommended DNS | %s", dns.ip),
                 onClick = { vm.usePreferredDns(dns.ip, vpnLauncher) }, modifier = Modifier.fillMaxWidth())
         }
         if (vm.dnsMessage.isNotBlank()) Notice(vm.dnsMessage)
@@ -336,7 +338,7 @@ private fun StateInstrument(
             Legend(if (mode == TraceMode.Live) "Last 96 s" else "Latency", color = Trace3)
             Spacer(Modifier.weight(1f))
             if (mode == TraceMode.Live) {
-                Legend("min ${history.best ?: "--"}  avg ${history.average ?: "--"}  max ${history.worst ?: "--"}")
+                Legend(tr("min %s  avg %s  max %s", history.best ?: "--", history.average ?: "--", history.worst ?: "--"))
             }
         }
     }
@@ -409,7 +411,7 @@ private fun TunnelSelector(selected: SavedTunnel?, count: Int, onClick: () -> Un
             if (selected != null) {
                 Spacer(Modifier.height(2.dp))
                 Text(
-                    selected.kind.label + " · " + selected.endpoint.ifBlank { "no endpoint" },
+                    selected.kind.label + " · " + selected.endpoint.ifBlank { tr("no endpoint") },
                     color = Trace3, style = Type.monoSm,
                     maxLines = 1, overflow = TextOverflow.Ellipsis
                 )
@@ -440,7 +442,7 @@ private fun TunnelPickRow(tunnel: SavedTunnel, selected: Boolean, onClick: () ->
             Text(tunnel.name, color = Trace, style = Type.subtitle, maxLines = 1, overflow = TextOverflow.Ellipsis)
             Spacer(Modifier.height(2.dp))
             Text(
-                tunnel.kind.label + " · " + (if (tunnel.isFullTunnel) "all traffic" else "split"),
+                tunnel.kind.label + " · " + (if (tunnel.isFullTunnel) tr("all traffic") else tr("split")),
                 color = Trace3, style = Type.monoSm
             )
         }
@@ -455,7 +457,7 @@ private fun SessionRows(vm: ConnectionViewModel) {
             "Handshake",
             when {
                 !s.hasHandshake -> "none yet"
-                else -> (s.handshakeAgeSec ?: 0).toString() + "s ago"
+                else -> tr("%ss ago", s.handshakeAgeSec ?: 0)
             },
             valueColor = if (s.isHealthy) Trace else Trace2
         )
@@ -466,8 +468,10 @@ private fun SessionRows(vm: ConnectionViewModel) {
         Hairline()
         DataRow(
             "Throughput",
-            WhiteGameVpnService.formatBytes(s.rxBps) + "/s down · " +
-                WhiteGameVpnService.formatBytes(s.txBps) + "/s up"
+            tr(
+                "%s/s down · %s/s up",
+                WhiteGameVpnService.formatBytes(s.rxBps), WhiteGameVpnService.formatBytes(s.txBps)
+            )
         )
         Hairline()
         DataRow("Endpoint", vm.activeTunnel?.endpoint?.ifBlank { "—" } ?: "—")

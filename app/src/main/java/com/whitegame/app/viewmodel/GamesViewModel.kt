@@ -29,6 +29,7 @@ import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
 import javax.inject.Inject
+import com.whitegame.app.i18n.tr
 
 /** How an installed app was recognised as a game — shown, so a wrong guess is explainable. */
 enum class GameSource(val label: String) {
@@ -171,7 +172,7 @@ class GamesViewModel @Inject constructor(
             } catch (e: kotlinx.coroutines.CancellationException) {
                 throw e
             } catch (e: Exception) {
-                updateMessage = "Could not refresh games: " + (e.message ?: "try again")
+                updateMessage = tr("Could not refresh games: %s", tr(e.message ?: "try again"))
             } finally {
                 scanning = false
             }
@@ -197,7 +198,7 @@ class GamesViewModel @Inject constructor(
             var answered = 0
             var newGames = 0
             if (candidates.isNotEmpty()) {
-                updateMessage = "Checking ${candidates.size} apps on Google Play…"
+                updateMessage = tr("Checking %s apps on Google Play…", candidates.size)
                 val gate = Semaphore(4)
                 val answers = withContext(Dispatchers.IO) {
                     candidates.map { pkg ->
@@ -227,17 +228,17 @@ class GamesViewModel @Inject constructor(
             updateMessage = buildString {
                 append(summary())
                 when {
-                    asked == 0 -> append(" · every app already checked")
-                    answered == 0 -> append(" · Google Play did not answer (it may be blocked on this network — try with a tunnel on)")
-                    else -> append(" · Google Play: $answered of $asked apps checked, $newGames games")
+                    asked == 0 -> append(tr(" · every app already checked"))
+                    answered == 0 -> append(tr(" · Google Play did not answer (it may be blocked on this network — try with a tunnel on)"))
+                    else -> append(tr(" · Google Play: %s of %s apps checked, %s games", answered, asked, newGames))
                 }
-                remote?.let { append(if (it.ok) " · catalog " + it.message else " · catalog not updated: " + it.message) }
+                remote?.let { append(if (it.ok) tr(" · catalog %s", it.message) else tr(" · catalog not updated: %s", it.message)) }
             }
             updating = false
             } catch (e: kotlinx.coroutines.CancellationException) {
                 throw e
             } catch (e: Exception) {
-                updateMessage = "Could not refresh games: " + (e.message ?: "try again")
+                updateMessage = tr("Could not refresh games: %s", tr(e.message ?: "try again"))
             } finally {
                 updating = false
             }
@@ -261,14 +262,14 @@ class GamesViewModel @Inject constructor(
                 games = list
                 deviceGames = found
                 installedIds = found.mapNotNull { it.gameId }.toSet()
-                updateMessage = if (info.hosts.isEmpty()) "Google Play lists no publisher websites for " + info.title.ifBlank { pkg }
-                else "Found publisher websites for " + info.title + ": " + info.hosts.joinToString(", ")
+                updateMessage = if (info.hosts.isEmpty()) tr("Google Play lists no publisher websites for %s", info.title.ifBlank { pkg })
+                else tr("Found publisher websites for %s: %s", info.title, info.hosts.joinToString(", "))
             }
             lookupPackage = null
             } catch (e: kotlinx.coroutines.CancellationException) {
                 throw e
             } catch (e: Exception) {
-                updateMessage = "Could not refresh games: " + (e.message ?: "try again")
+                updateMessage = tr("Could not refresh games: %s", tr(e.message ?: "try again"))
             } finally {
                 lookupPackage = null
             }
@@ -276,9 +277,9 @@ class GamesViewModel @Inject constructor(
     }
 
     private fun summary(): String {
-        if (deviceGames.isEmpty()) return "No games found yet · ${games.size} titles in the catalog"
+        if (deviceGames.isEmpty()) return tr("No games found yet · %s titles in the catalog", games.size)
         val testable = deviceGames.count { it.gameId != null }
-        return "${deviceGames.size} games on this phone · $testable ready to test"
+        return tr("%s games on this phone · %s ready to test", deviceGames.size, testable)
     }
 
     private fun launcherApps(): List<ApplicationInfo> {
@@ -388,9 +389,9 @@ class GamesViewModel @Inject constructor(
                     best < 130 -> "Playable"
                     else -> "High ping"
                 }
-                val advice = "Best ${best ?: "—"}ms · avg ${avg ?: "—"}ms" +
-                    (if (g.udpPorts.isNotEmpty()) " · UDP blocked $udpBlocked/${hosts.size}" else "") +
-                    " · needs ${g.pingNeed}"
+                val advice = tr("Best %sms · avg %sms", best ?: "—", avg ?: "—") +
+                    (if (g.udpPorts.isNotEmpty()) tr(" · UDP blocked %s/%s", udpBlocked, hosts.size) else "") +
+                    tr(" · needs %s", g.pingNeed)
                 label to advice
             }
             results = results + (g.id to labelAdvice)
@@ -413,7 +414,7 @@ class GamesViewModel @Inject constructor(
             val loss = row.samples.count { it == null } * 100 / row.samples.size
             com.whitegame.app.data.DnsData.distanceScore(values.average().toLong(), loss,
                 row.stats.jitterMs)
-        }?.label?.let { "Best measured route: $it" } ?: if (comparisons.any { it.samples.size >= 3 } || !comparing) "No route reached this endpoint" else "Collecting samples..."
+        }?.label?.let { tr("Best measured route: %s", it) } ?: if (comparisons.any { it.samples.size >= 3 } || !comparing) "No route reached this endpoint" else "Collecting samples..."
     var comparing by mutableStateOf(false)
         private set
     private var comparisonJob: Job? = null
@@ -468,13 +469,13 @@ class GamesViewModel @Inject constructor(
                             samples = (row.samples + values[i].ms).takeLast(20), lastFailure = values[i].failure?.label) }
                     }
                     val selected = com.whitegame.app.network.GameComparison.selectEndpoint(game.hosts) { candidate ->
-                        comparisonMessage = "Checking catalog HTTPS endpoints...\n$candidate:$port"
+                        comparisonMessage = tr("Checking catalog HTTPS endpoints...\n%s:%s", candidate, port)
                         sample(candidate)
                     }
                     val host = selected.host
-                    comparisonMessage = "$host:$port\nPublisher/service HTTPS probe | last 20 probes" +
-                        (if (selected.results.none { it.ms != null }) "\nNone of ${selected.checked} catalog endpoints answered. Check the connection or update the catalog." else "") +
-                        (if (active) "\nActive VPN routing may affect these results" else "")
+                    comparisonMessage = tr("%s:%s\nPublisher/service HTTPS probe | last 20 probes", host, port) +
+                        (if (selected.results.none { it.ms != null }) tr("\nNone of %s catalog endpoints answered. Check the connection or update the catalog.", selected.checked) else "") +
+                        (if (active) tr("\nActive VPN routing may affect these results") else "")
                     record(selected.results)
                     while (kotlinx.coroutines.currentCoroutineContext().isActive) {
                         kotlinx.coroutines.delay(2000)
@@ -484,7 +485,7 @@ class GamesViewModel @Inject constructor(
             } catch (e: kotlinx.coroutines.CancellationException) {
                 throw e
             } catch (e: Exception) {
-                comparisonMessage = "Comparison failed: " + (e.message ?: "network error")
+                comparisonMessage = tr("Comparison failed: %s", tr(e.message ?: "network error"))
             } finally {
                 comparing = false
             }

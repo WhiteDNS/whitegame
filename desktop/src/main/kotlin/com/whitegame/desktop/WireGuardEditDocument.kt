@@ -2,6 +2,7 @@ package com.whitegame.desktop
 
 import com.whitegame.app.connection.AwgConfig
 import com.whitegame.app.connection.ConfigException
+import com.whitegame.app.i18n.tr
 
 internal class WireGuardEditDocument private constructor(
     private val lines: List<String>,
@@ -31,10 +32,10 @@ internal class WireGuardEditDocument private constructor(
                 val value = entered[field.key]?.trim() ?: continue
                 if (value != field.value) {
                     if (value.isEmpty() && field.key in setOf("PrivateKey", "Address", "PublicKey")) {
-                        throw ConfigException("${section.title} requires ${field.key}.")
+                        throw ConfigException(tr("%s requires %s.", section.title, field.key))
                     }
                     if (value.any { it == '\r' || it == '\n' }) {
-                        throw ConfigException("${field.key} must fit on one line.")
+                        throw ConfigException(tr("%s must fit on one line.", field.key))
                     }
                     changes[field.key.lowercase()] = field.key to value
                 }
@@ -90,7 +91,7 @@ internal class WireGuardEditDocument private constructor(
                     "interface" -> Section("Interface", interfaceFields(config.iface, reserved), start, end)
                     "peer" -> {
                         val peer = config.peers[nextPeer++]
-                        Section("Peer $nextPeer", peerFields(peer, reserved), start, end)
+                        Section(tr("Peer %s", nextPeer), peerFields(peer, reserved), start, end)
                     }
                     else -> null
                 }

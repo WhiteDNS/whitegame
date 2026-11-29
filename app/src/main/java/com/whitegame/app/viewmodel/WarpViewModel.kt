@@ -25,6 +25,7 @@ import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import javax.inject.Inject
+import com.whitegame.app.i18n.tr
 
 @HiltViewModel
 class WarpViewModel @Inject constructor(
@@ -112,7 +113,7 @@ class WarpViewModel @Inject constructor(
                 measureEndpoints(selected, config, candidates)
                 val best = measurements.firstOrNull { it.ms != null }
                 message = if (best == null) "No endpoint completed a WireGuard HTTPS test. Check the keys and UDP path."
-                    else "Best: ${best.endpoint} · ${best.ms}ms HTTPS through WireGuard"
+                    else tr("Best: %s · %sms HTTPS through WireGuard", best.endpoint, best.ms)
             } catch (e: CancellationException) { message = "Scan stopped"; throw e }
             catch (e: Exception) { message = e.message ?: "Endpoint scan failed" }
             finally { busy = false }
@@ -126,7 +127,7 @@ class WarpViewModel @Inject constructor(
         for ((index, endpoint) in candidates.withIndex()) {
             currentCoroutineContext().ensureActive()
             ensureScanTarget(saved)
-            message = "Testing ${index + 1}/${candidates.size} · $endpoint"
+            message = tr("Testing %s/%s · %s", index + 1, candidates.size, endpoint)
             val result = XrayBridge.delay(context, WireGuardProbe.parsed(config, endpoint))
             currentCoroutineContext().ensureActive()
             ensureScanTarget(saved)
@@ -156,7 +157,7 @@ class WarpViewModel @Inject constructor(
         val updatedTunnel = store.save(saved.name, updated.toConfText(), saved.id)
         scannedConf = updatedTunnel.confText
         if (select) store.select(saved.id)
-        message = "Saved ${best.endpoint} · ${best.ms} ms. Connect the profile to use it."
+        message = tr("Saved %s · %s ms. Connect the profile to use it.", best.endpoint, best.ms)
     }
 
     fun stop() { job?.cancel(); message = "Stopping after the current tunnel test…" }

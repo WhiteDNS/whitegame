@@ -17,6 +17,7 @@ import java.time.Instant
 import java.util.Base64
 import java.util.UUID
 import java.util.concurrent.TimeUnit
+import com.whitegame.app.i18n.tr
 
 object WindowsEngines {
     fun xray(): Path = executable("WHITEGAME_XRAY", "xray.exe", "Xray", emptyList())
@@ -30,7 +31,7 @@ object WindowsEngines {
     private fun executable(variable: String, file: String, label: String, installedFolders: List<String>): Path {
         System.getenv(variable)?.takeIf(String::isNotBlank)?.let { override ->
             val location = Path.of(override).toAbsolutePath().normalize()
-            check(Files.isRegularFile(location)) { "$variable does not point to a $label executable." }
+            check(Files.isRegularFile(location)) { tr("%s does not point to a %s executable.", variable, label) }
             return location
         }
         val codeHome = runCatching {
@@ -44,7 +45,7 @@ object WindowsEngines {
         val installed = listOfNotNull(System.getenv("ProgramW6432"), System.getenv("ProgramFiles"))
             .flatMap { root -> installedFolders.map { Path.of(root, it, file) } }
         return (installed + bundled).firstOrNull(Files::isRegularFile)?.toAbsolutePath()?.normalize()
-            ?: error("$label was not found. Install it or set $variable to the executable path.")
+            ?: error(tr("%s was not found. Install it or set %s to the executable path.", label, variable))
     }
 }
 

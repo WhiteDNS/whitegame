@@ -27,6 +27,7 @@ import org.amnezia.awg.GoBackend
 import java.net.InetAddress
 import java.net.InetSocketAddress
 import javax.inject.Inject
+import com.whitegame.app.i18n.tr
 
 /**
  * Runs a real WireGuard / AmneziaWG tunnel through the bundled amneziawg-go engine.
@@ -83,7 +84,7 @@ class WhiteGameVpnService : VpnService() {
 
             ACTION_DNS_START -> {
                 val dns = intent.getStringExtra(EXTRA_DNS).orEmpty()
-                startForeground(NOTIF_ID, buildNotification("DNS " + dns, "Applied to every app"))
+                startForeground(NOTIF_ID, buildNotification("DNS " + dns, tr("Applied to every app")))
                 scope.launch { bringUpDns(dns) }
                 return START_NOT_STICKY
             }
@@ -131,7 +132,7 @@ class WhiteGameVpnService : VpnService() {
         dnsForwarder = withContext(Dispatchers.IO) { DnsForwarder(this@WhiteGameVpnService, tun, servers).also { it.start() } }
         systemDns = dns
         TunnelBus.emit(TunnelBus.Event.SystemDns(dns))
-        updateNotification("DNS " + servers.first(), "Applied to every app · closes with the app")
+        updateNotification("DNS " + servers.first(), tr("Applied to every app · closes with the app"))
     }
 
     /** Ends DNS-only mode; [error] non-null reports why it could not stay up. */
@@ -165,7 +166,7 @@ class WhiteGameVpnService : VpnService() {
     private suspend fun bringUp(tunnel: SavedTunnel, killSwitch: Boolean, dnsOverride: String?) {
         lastError = ""
         if (!GoBackend.isAvailable) {
-            fail("Tunnel engine unavailable: " + GoBackend.loadError.ifBlank { "libwg-go.so missing" })
+            fail(tr("Tunnel engine unavailable: %s", GoBackend.loadError.ifBlank { tr("libwg-go.so missing") }))
             return
         }
         // The tunnel carries the DNS choice itself; the DNS-only VPN would only be revoked.
@@ -183,7 +184,7 @@ class WhiteGameVpnService : VpnService() {
         val config = try {
             tunnel.parse()
         } catch (e: ConfigException) {
-            fail("Config error: " + (e.message ?: "invalid"))
+            fail(tr("Config error: %s", tr(e.message ?: "invalid")))
             return
         }
 
@@ -201,7 +202,7 @@ class WhiteGameVpnService : VpnService() {
                 delay(1000)
             }
             if (addr == null) {
-                fail("Cannot resolve " + host + " — check your internet connection")
+                fail(tr("Cannot resolve %s — check your internet connection", host))
                 return
             }
             resolved[host] = addr
@@ -212,7 +213,7 @@ class WhiteGameVpnService : VpnService() {
                 if (peer.reserved.isEmpty()) peer else {
                     val endpoint = peer.endpoint ?: throw ConfigException("Reserved peer is missing Endpoint")
                     val (host, port) = AwgConfig.splitHostPort(endpoint)
-                    val address = resolved[host] ?: throw ConfigException("Cannot resolve endpoint host $host")
+                    val address = resolved[host] ?: throw ConfigException(tr("Cannot resolve endpoint host %s", host))
                     val relay = ReservedUdpRelay(InetSocketAddress(address, port), peer.reserved) { protect(it) }
                     reservedRelays += relay
                     relay.start()
@@ -223,7 +224,7 @@ class WhiteGameVpnService : VpnService() {
                 if (it == "127.0.0.1") InetAddress.getByName(it) else resolved[it]
             }
         } catch (e: Exception) {
-            fail("Config error: " + (e.message ?: "invalid"))
+            fail(tr("Config error: %s", tr(e.message ?: "invalid")))
             return
         }
 
@@ -272,14 +273,14 @@ class WhiteGameVpnService : VpnService() {
             builder.setBlocking(true)
             builder.setConfigureIntent(activityIntent())
         } catch (e: Exception) {
-            fail("Cannot configure tunnel: " + (e.message ?: e.javaClass.simpleName))
+            fail(tr("Cannot configure tunnel: %s", tr(e.message ?: e.javaClass.simpleName)))
             return
         }
 
         val tun = try {
             builder.establish()
         } catch (e: Exception) {
-            fail("VPN establish failed: " + (e.message ?: e.javaClass.simpleName))
+            fail(tr("VPN establish failed: %s", tr(e.message ?: e.javaClass.simpleName)))
             return
         }
         if (tun == null) {
@@ -291,11 +292,11 @@ class WhiteGameVpnService : VpnService() {
         val newHandle = try {
             GoBackend.awgTurnOn(tunnel.name, tun.detachFd(), uapi)
         } catch (t: Throwable) {
-            fail("Engine error: " + (t.message ?: t.javaClass.simpleName))
+            fail(tr("Engine error: %s", tr(t.message ?: t.javaClass.simpleName)))
             return
         }
         if (newHandle < 0) {
-            fail("Engine rejected the configuration (code " + newHandle + ")")
+            fail(tr("Engine rejected the configuration (code %s)", newHandle))
             return
         }
         handle = newHandle
@@ -340,12 +341,11 @@ class WhiteGameVpnService : VpnService() {
                     TunnelBus.emit(TunnelBus.Event.Stats(withRates))
                     updateNotification(
                         name,
-                        if (!withRates.hasHandshake) "Handshaking…"
-                        else if (withRates.isHealthy) "Connected · " + formatBytes(withRates.rxBytes) +
-                            " in · " + formatBytes(withRates.txBytes) + " out"
+                        if (!withRates.hasHandshake) tr("Handshaking…")
+                        else if (withRates.isHealthy) tr("Connected · %s in · %s out", formatBytes(withRates.rxBytes), formatBytes(withRates.txBytes))
                         // Stale only means nothing has been sent lately; the controller decides
                         // whether the path is actually dead.
-                        else "Connected · idle"
+                        else tr("Connected · idle")
                     )
                 }
                 delay(2000)
@@ -440,11 +440,11 @@ class WhiteGameVpnService : VpnService() {
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
         return NotificationCompat.Builder(this, CHANNEL_ID)
-            .setContentTitle(title)
-            .setContentText(text)
+            .setContentTitle(tr(title))
+            .setContentText(tr(text))
             .setSmallIcon(R.drawable.ic_stat_tunnel)
             .setContentIntent(activityIntent())
-            .addAction(0, "Disconnect", stop)
+            .addAction(0, tr("Disconnect"), stop)
             .setOngoing(true)
             .setOnlyAlertOnce(true)
             .setShowWhen(false)
@@ -461,7 +461,7 @@ class WhiteGameVpnService : VpnService() {
 
     private fun ensureChannel() {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            val channel = NotificationChannel(CHANNEL_ID, "Tunnel status", NotificationManager.IMPORTANCE_LOW)
+            val channel = NotificationChannel(CHANNEL_ID, tr("Tunnel status"), NotificationManager.IMPORTANCE_LOW)
             channel.setShowBadge(false)
             getSystemService(NotificationManager::class.java).createNotificationChannel(channel)
         }

@@ -6,6 +6,7 @@ import org.json.JSONObject
 import java.net.URLDecoder
 import kotlin.io.encoding.Base64
 import kotlin.io.encoding.ExperimentalEncodingApi
+import com.whitegame.app.i18n.tr
 
 /**
  * Turns share links (vless / vmess / trojan / ss / hysteria2) or an Xray JSON config into the
@@ -63,7 +64,7 @@ object XrayConfig {
         } catch (e: ConfigException) {
             throw e
         } catch (e: Exception) {
-            throw ConfigException("Could not read this link: " + (e.message ?: e.javaClass.simpleName))
+            throw ConfigException(tr("Could not read this link: %s", tr(e.message ?: e.javaClass.simpleName)))
         }
     }
 
@@ -360,7 +361,7 @@ object XrayConfig {
                     .put("host", JSONArray(hostHeader.split(',').map { it.trim() }.filter { it.isNotEmpty() })))
             }
             "kcp" -> stream.put("kcpSettings", JSONObject())
-            else -> throw ConfigException("Transport \"$network\" is not supported")
+            else -> throw ConfigException(tr("Transport \"%s\" is not supported", network))
         }
 
         val security = q["security"].orEmpty().ifBlank { defaultSecurity }.lowercase()

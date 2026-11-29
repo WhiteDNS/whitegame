@@ -29,6 +29,7 @@ import javax.swing.ScrollPaneConstants
 import javax.swing.SwingWorker
 import javax.swing.border.EmptyBorder
 import javax.swing.filechooser.FileNameExtensionFilter
+import com.whitegame.app.i18n.tr
 
 internal class DesktopDialogs(
     private val owner: JFrame,
@@ -92,7 +93,7 @@ internal class DesktopDialogs(
                 }
             )
         ).apply { preferredSize = Dimension(560, preferredSize.height) }
-        dialog(content, if (profile == null) "New tunnel" else "Edit ${profile.name}", "Save") { complete ->
+        dialog(content, if (profile == null) "New tunnel" else tr("Edit %s", profile.name), "Save") { complete ->
             val text = try {
                 config.text()
             } catch (e: ConfigException) {
@@ -105,8 +106,8 @@ internal class DesktopDialogs(
 
     fun openConfig(read: (String, String) -> Unit) {
         val picker = JFileChooser().apply {
-            dialogTitle = "Open tunnel config"
-            fileFilter = FileNameExtensionFilter("Tunnel configs and lists", "conf", "json", "txt")
+            dialogTitle = tr("Open tunnel config")
+            fileFilter = FileNameExtensionFilter(tr("Tunnel configs and lists"), "conf", "json", "txt")
         }
         if (picker.showOpenDialog(currentDialog ?: owner) != JFileChooser.APPROVE_OPTION) return
         val selected = picker.selectedFile.toPath()
@@ -138,7 +139,7 @@ internal class DesktopDialogs(
     }
 
     fun deleteProfile(profile: DesktopProfile) {
-        if (confirm("Delete ${profile.name} from this PC? Its saved private key will be removed.", "Delete tunnel")) {
+        if (confirm(tr("Delete %s from this PC? Its saved private key will be removed.", profile.name), "Delete tunnel")) {
             dispatch(DesktopAction.DeleteProfile(profile.id))
         }
     }
@@ -192,20 +193,20 @@ internal class DesktopDialogs(
                 style.button("Show QR code") { showQr(profile) }
             )
         ).apply { preferredSize = Dimension(430, preferredSize.height) }
-        message(content, "Export ${profile.name}")
+        message(content, tr("Export %s", profile.name))
     }
 
     private fun saveConfig(profile: DesktopProfile) {
         val picker = JFileChooser().apply {
-            dialogTitle = "Save tunnel config"
+            dialogTitle = tr("Save tunnel config")
             selectedFile = java.io.File(tunnelConfigFileName(profile.name))
-            fileFilter = FileNameExtensionFilter("WireGuard config", "conf")
+            fileFilter = FileNameExtensionFilter(tr("WireGuard config"), "conf")
         }
         if (picker.showSaveDialog(currentDialog ?: owner) != JFileChooser.APPROVE_OPTION) return
         val selected = picker.selectedFile
         val destination = if (selected.name.endsWith(".conf", ignoreCase = true)) selected.toPath()
             else selected.toPath().resolveSibling("${selected.name}.conf")
-        if (Files.exists(destination) && !confirm("Replace ${destination.fileName}?", "Save config")) return
+        if (Files.exists(destination) && !confirm(tr("Replace %s?", destination.fileName), "Save config")) return
         runCatching { Files.writeString(destination, profile.config) }
             .onFailure { message("Could not save the selected file.", "Export config") }
     }
@@ -224,8 +225,8 @@ internal class DesktopDialogs(
         val scale = maxOf(2, 330 / result.width)
         val qr = ImageIcon(bitmap.getScaledInstance(result.width * scale, result.height * scale, Image.SCALE_REPLICATE))
         message(JLabel(qr).apply {
-            accessibleContext.accessibleName = "Tunnel configuration QR code"
-        }, "${profile.name} QR code")
+            accessibleContext.accessibleName = tr("Tunnel configuration QR code")
+        }, tr("%s QR code", profile.name))
     }
 
     fun copy(value: String) {
@@ -247,7 +248,7 @@ internal class DesktopDialogs(
     ): Boolean {
         val previous = currentDialog
         val parent = previous ?: owner
-        val dialog = JDialog(parent, title, Dialog.ModalityType.APPLICATION_MODAL)
+        val dialog = JDialog(parent, tr(title), Dialog.ModalityType.APPLICATION_MODAL)
         var accepted = false
         val body = content as? JComponent ?: style.paragraph(content.toString(), rows = 2).apply {
             preferredSize = Dimension(410, preferredSize.height)
@@ -263,7 +264,7 @@ internal class DesktopDialogs(
                         accepted = true
                         dialog.dispose()
                     } else {
-                        error?.text = message
+                        error?.text = tr(message)
                         error?.caretPosition = 0
                     }
                 }
@@ -275,7 +276,7 @@ internal class DesktopDialogs(
                 }
             }
         }
-        val back = style.button("Back", action = dialog::dispose).apply { toolTipText = "Go back (Esc)" }
+        val back = style.button("Back", action = dialog::dispose).apply { toolTipText = tr("Go back (Esc)") }
         val header = style.split(style.label(title, style.title), back)
         val scroll = style.scroll(body).apply {
             horizontalScrollBarPolicy = ScrollPaneConstants.HORIZONTAL_SCROLLBAR_AS_NEEDED
@@ -290,6 +291,7 @@ internal class DesktopDialogs(
                 add(if (error == null) action else style.column(error, action), BorderLayout.SOUTH)
             }
         }
+        style.orient(dialog.contentPane)
         dialog.rootPane.defaultButton = accept ?: back
         dialog.rootPane.registerKeyboardAction(
             { dialog.dispose() },

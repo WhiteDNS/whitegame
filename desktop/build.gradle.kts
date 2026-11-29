@@ -9,7 +9,7 @@ kotlin {
     jvmToolchain(17)
     sourceSets.named("main") {
         kotlin.srcDir("../app/src/main/java")
-        kotlin.include("com/whitegame/desktop/**", "com/whitegame/app/network/RouteTlsPlatform.kt")
+        kotlin.include("com/whitegame/desktop/**", "com/whitegame/app/network/RouteTlsPlatform.kt", "com/whitegame/app/i18n/**")
         kotlin.include(
             listOf(
                 "connection/AwgConfig", "connection/Curve25519", "connection/EnrollmentKey",
@@ -24,7 +24,8 @@ kotlin {
 
 sourceSets.named("main") {
     resources.srcDir("../app/src/main/assets")
-    resources.include("dns.json", "games_online.json", "*.png", "whitegame/*.ps1", "whitegame/*.sh")
+    resources.srcDir("../app/src/main/res")
+    resources.include("dns.json", "games_online.json", "*.png", "whitegame/*.ps1", "whitegame/*.sh", "font/vazirmatn_*.ttf")
 }
 
 tasks.processResources {

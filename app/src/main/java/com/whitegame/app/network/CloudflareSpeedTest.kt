@@ -15,6 +15,7 @@ import java.net.InetSocketAddress
 import java.net.Proxy
 import java.util.concurrent.TimeUnit
 import kotlin.math.abs
+import com.whitegame.app.i18n.tr
 
 data class CloudflareSpeedResult(
     val latencyMs: Double? = null,
@@ -175,7 +176,7 @@ internal class CloudflareSpeedTest(
             override fun onResponse(call: Call, response: Response) {
                 continuation.resumeWith(runCatching {
                     response.use {
-                        if (!it.isSuccessful) throw IOException("Cloudflare returned HTTP ${it.code}")
+                        if (!it.isSuccessful) throw IOException(tr("Cloudflare returned HTTP %s", it.code))
                         read(it, timing)
                     }
                 })

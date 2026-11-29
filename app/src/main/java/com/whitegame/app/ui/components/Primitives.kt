@@ -59,6 +59,11 @@ import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.unit.LayoutDirection
+import com.whitegame.app.i18n.hasPersian
+import com.whitegame.app.i18n.tr
 import com.whitegame.app.ui.theme.Accent
 import com.whitegame.app.ui.theme.AccentBrush
 import com.whitegame.app.ui.theme.AccentSoft
@@ -90,7 +95,7 @@ fun Legend(
     text: String,
     modifier: Modifier = Modifier,
     color: Color = Trace3
-) = Text(text.uppercase(), modifier, color = color, style = Type.legend)
+) = Text(tr(text).uppercase(), modifier, color = color, style = Type.legend)
 
 /** Section heading: legend over an optional sentence of plain guidance. */
 @Composable
@@ -105,7 +110,7 @@ fun SectionHeader(
             Legend(legend)
             if (title != null) {
                 Spacer(Modifier.height(3.dp))
-                Text(title, color = Trace2, style = Type.small)
+                Text(tr(title), color = Trace2, style = Type.small)
             }
         }
         if (trailing != null) trailing()
@@ -226,9 +231,11 @@ fun DataRow(
             .padding(horizontal = Space.lg, vertical = 13.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        Text(label, color = Trace2, style = Type.body, modifier = Modifier.weight(1f))
+        Text(tr(label), color = Trace2, style = Type.body, modifier = Modifier.weight(1f))
+        val shown = tr(value)
         Text(
-            value, color = valueColor, style = valueStyle,
+            // Mono spacing pulls joined Persian letters apart, so Persian values use the body face.
+            shown, color = valueColor, style = if (hasPersian(shown)) Type.body else valueStyle,
             maxLines = 1, overflow = TextOverflow.Ellipsis
         )
         if (trailing != null) {
@@ -284,7 +291,7 @@ fun PrimaryButton(
                     Icon(icon, null, Modifier.size(18.dp), tint = if (enabled) OnAccent else Trace3)
                     Spacer(Modifier.width(Space.sm))
                 }
-                Text(text, color = if (enabled) OnAccent else Trace3, style = Type.button)
+                Text(tr(text), color = if (enabled) OnAccent else Trace3, style = Type.button)
             }
         }
     }
@@ -327,7 +334,7 @@ fun SecondaryButton(
                     Icon(icon, null, Modifier.size(18.dp), tint = fg)
                     Spacer(Modifier.width(Space.sm))
                 }
-                Text(text, color = fg, style = Type.button)
+                Text(tr(text), color = fg, style = Type.button)
             }
         }
     }
@@ -354,7 +361,7 @@ fun IconAction(
             ),
         contentAlignment = Alignment.Center
     ) {
-        Icon(icon, contentDescription, Modifier.size(19.dp), tint = tint)
+        Icon(icon, tr(contentDescription), Modifier.size(19.dp), tint = tint)
     }
 }
 
@@ -378,7 +385,7 @@ fun Chip(
             .clickable(role = Role.RadioButton, onClick = onClick)
             .padding(horizontal = 14.dp, vertical = 9.dp)
     ) {
-        Text(text, color = fg, style = Type.small.copy(fontWeight = androidx.compose.ui.text.font.FontWeight.SemiBold))
+        Text(tr(text), color = fg, style = Type.small.copy(fontWeight = androidx.compose.ui.text.font.FontWeight.SemiBold))
     }
 }
 
@@ -410,7 +417,7 @@ fun Segmented(
                 contentAlignment = Alignment.Center
             ) {
                 Text(
-                    label, color = fg,
+                    tr(label), color = fg,
                     style = Type.small.copy(fontWeight = androidx.compose.ui.text.font.FontWeight.Bold),
                     maxLines = 1, overflow = TextOverflow.Ellipsis
                 )
@@ -476,9 +483,9 @@ fun ToggleRow(
         verticalAlignment = Alignment.CenterVertically
     ) {
         Column(Modifier.weight(1f).padding(end = Space.md)) {
-            Text(title, color = if (enabled) Trace else Trace3, style = Type.subtitle)
+            Text(tr(title), color = if (enabled) Trace else Trace3, style = Type.subtitle)
             Spacer(Modifier.height(2.dp))
-            Text(description, color = Trace3, style = Type.small)
+            Text(tr(description), color = Trace3, style = Type.small)
         }
         Toggle(checked, onCheckedChange, enabled = enabled)
     }
@@ -506,6 +513,9 @@ fun Field(
     Column(modifier) {
         Legend(legend)
         Spacer(Modifier.height(Space.sm))
+        // Configs, addresses and keys read left to right even in a Persian layout.
+        val direction = if (mono) LayoutDirection.Ltr else LocalLayoutDirection.current
+        CompositionLocalProvider(LocalLayoutDirection provides direction) {
         Row(
             Modifier
                 .fillMaxWidth()
@@ -518,7 +528,7 @@ fun Field(
             Box(Modifier.weight(1f).heightIn(min = minHeight - 24.dp)) {
                 if (value.isEmpty()) {
                     Text(
-                        placeholder, color = Trace3,
+                        tr(placeholder), color = Trace3,
                         style = if (mono) Type.mono else Type.body
                     )
                 }
@@ -539,11 +549,12 @@ fun Field(
                 trailing()
             }
         }
+        }
         AnimatedVisibility(error != null, enter = fadeIn() + expandVertically(), exit = fadeOut() + shrinkVertically()) {
             Row(Modifier.padding(top = 6.dp), verticalAlignment = Alignment.CenterVertically) {
                 Box(Modifier.size(4.dp).clip(CircleShape).background(Bad))
                 Spacer(Modifier.width(6.dp))
-                Text(error.orEmpty(), color = Bad, style = Type.small)
+                Text(tr(error.orEmpty()), color = Bad, style = Type.small)
             }
         }
     }
@@ -569,7 +580,7 @@ fun StatusPill(text: String, quality: Quality, modifier: Modifier = Modifier) {
             .then(if (quality == Quality.Unknown) Modifier.border(1.dp, Line, Shapes.chip) else Modifier)
             .padding(horizontal = 10.dp, vertical = 4.dp)
     ) {
-        Text(text, color = fg, style = Type.legend)
+        Text(tr(text), color = fg, style = Type.legend)
     }
 }
 
@@ -636,7 +647,7 @@ fun ProgressStrip(active: Boolean, label: String, modifier: Modifier = Modifier)
             verticalAlignment = Alignment.CenterVertically
         ) {
             Text(
-                label, color = if (active) Trace else Trace2, style = Type.small,
+                tr(label), color = if (active) Trace else Trace2, style = Type.small,
                 maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f)
             )
             if (active) {
@@ -662,7 +673,7 @@ fun EmptyState(
         Legend(legend)
         Spacer(Modifier.height(Space.sm))
         Text(
-            message, color = Trace2, style = Type.body,
+            tr(message), color = Trace2, style = Type.body,
             textAlign = androidx.compose.ui.text.style.TextAlign.Center,
             modifier = Modifier.fillMaxWidth().padding(horizontal = Space.lg)
         )
@@ -685,7 +696,7 @@ fun Notice(text: String, modifier: Modifier = Modifier, emphasis: Boolean = fals
             .then(if (emphasis) Modifier.border(1.dp, Line, Shapes.inset) else Modifier)
             .padding(horizontal = if (emphasis) 12.dp else 0.dp, vertical = if (emphasis) 10.dp else 2.dp)
     ) {
-        Text(text, color = if (emphasis) Trace else Trace3, style = Type.small)
+        Text(tr(text), color = if (emphasis) Trace else Trace3, style = Type.small)
     }
 }
 

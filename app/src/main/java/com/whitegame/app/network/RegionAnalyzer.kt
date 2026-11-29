@@ -5,6 +5,7 @@ import com.whitegame.app.model.TcpProbeResult
 import com.whitegame.app.model.UdpProbeResult
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import com.whitegame.app.i18n.tr
 
 /**
  * Approximate server / game region from latency to well-known regional edges.
@@ -75,8 +76,8 @@ object RegionAnalyzer {
         var score = 100
         val reasons = mutableListOf<String>()
         tcp?.let {
-            if (it.lossPct >= 20) { score -= 35; reasons += "TCP loss ${it.lossPct}%" }
-            else if (it.lossPct >= 8) { score -= 15; reasons += "TCP loss ${it.lossPct}%" }
+            if (it.lossPct >= 20) { score -= 35; reasons += tr("TCP loss %s%%", it.lossPct) }
+            else if (it.lossPct >= 8) { score -= 15; reasons += tr("TCP loss %s%%", it.lossPct) }
             if ((it.jitterMs ?: 0) > 60) { score -= 20; reasons += "high TCP jitter" }
             else if ((it.jitterMs ?: 0) > 30) { score -= 10; reasons += "moderate jitter" }
             if (it.avgMs != null && it.avgMs > 200) { score -= 15; reasons += "high RTT" }
@@ -103,36 +104,36 @@ object RegionAnalyzer {
             score >= 30 -> "High"
             else -> "Critical"
         }
-        val advice = when (risk) {
+        val advice = tr(when (risk) {
             "Low" -> "Connection looks stable for ranked / long sessions."
             "Medium" -> "May drop under load or Wi‑Fi changes — prefer wired/5GHz."
             "High" -> "Drops likely in competitive play — try another node/region."
             else -> "Not safe for online games — high chance of disconnect."
-        } + if (reasons.isNotEmpty()) " (${reasons.take(3).joinToString()})" else ""
+        }) + if (reasons.isNotEmpty()) " (" + reasons.take(3).joinToString { tr(it) } + ")" else ""
         return Triple(risk, advice, score)
     }
 
     fun buildCaption(n: ProxyNode): String = buildString {
         append("${n.serverFlag} ${n.protocol} · ${n.name}\n")
-        append("Server: ${n.host}:${n.port}\n")
-        append("Region: ${n.serverRegion.ifBlank { "Unknown" }}\n")
-        append("Network: ${n.network} · Security: ${n.security}\n")
+        append(tr("Server: %s:%s\n", n.host, n.port))
+        append(tr("Region: %s\n", tr(n.serverRegion.ifBlank { "Unknown" })))
+        append(tr("Network: %s · Security: %s\n", n.network, n.security))
         n.tcpMs?.let { append("TCP: ${it}ms") }
-        n.tcpLoss?.let { append(" loss ${it}%") }
+        n.tcpLoss?.let { append(tr(" loss %s%%", it)) }
         n.tcpJitter?.let { append(" ±${it}ms") }
         append("\n")
         append("UDP: ${n.udpStatus}")
         n.udpMs?.let { append(" ${it}ms") }
-        n.udpLoss?.let { append(" loss ${it}%") }
+        n.udpLoss?.let { append(tr(" loss %s%%", it)) }
         append("\n")
         append("STUN: ${n.stunStatus}")
         n.stunMs?.let { append(" ${it}ms") }
         append("\n")
-        append("In-game region hint: ${n.gameRegion.ifBlank { "—" }}\n")
-        append("Game ping range: ${n.gamePingMin ?: "—"}–${n.gamePingMax ?: "—"} ms\n")
-        append("Game loss range: ${n.gameLossMin ?: "—"}–${n.gameLossMax ?: "—"}%\n")
-        append("Drop risk: ${n.dropRisk} (stability ${n.stabilityScore}/100)\n")
+        append(tr("In-game region hint: %s\n", n.gameRegion.ifBlank { "—" }))
+        append(tr("Game ping range: %s–%s ms\n", n.gamePingMin ?: "—", n.gamePingMax ?: "—"))
+        append(tr("Game loss range: %s–%s%%\n", n.gameLossMin ?: "—", n.gameLossMax ?: "—"))
+        append(tr("Drop risk: %s (stability %s/100)\n", tr(n.dropRisk), n.stabilityScore))
         append(n.dropAdvice)
-        if (n.gameLabel.isNotBlank()) append("\nGaming: ${n.gameLabel}")
+        if (n.gameLabel.isNotBlank()) append(tr("\nGaming: %s", tr(n.gameLabel)))
     }
 }

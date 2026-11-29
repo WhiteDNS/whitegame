@@ -39,6 +39,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.sync.withPermit
 import javax.inject.Inject
+import com.whitegame.app.i18n.tr
 
 @HiltViewModel
 class ConnectionViewModel @Inject constructor(
@@ -233,7 +234,7 @@ class ConnectionViewModel @Inject constructor(
         return try {
             val saved = store.save(name, confText, id)
             editorError = ""
-            editorMessage = "Saved " + saved.name + " · " + saved.kind.label
+            editorMessage = tr("Saved %s · %s", saved.name, saved.kind.label)
             true
         } catch (e: Exception) {
             editorError = e.message ?: "Could not save this config"
@@ -246,7 +247,7 @@ class ConnectionViewModel @Inject constructor(
         return try {
             val saved = store.importMany(text, nameHint)
             editorError = ""
-            editorMessage = "Imported " + saved.size + " tunnel" + (if (saved.size == 1) "" else "s")
+            editorMessage = if (saved.size == 1) tr("Imported 1 tunnel") else tr("Imported %s tunnels", saved.size)
             true
         } catch (e: Exception) {
             editorError = e.message ?: "Could not read that config"
@@ -311,13 +312,13 @@ class ConnectionViewModel @Inject constructor(
                 }
                 subNodes = nodes
                 val usable = nodes.count { it.conf.isNotBlank() }
-                subMessage = "Loaded " + nodes.size + " server" + (if (nodes.size == 1) "" else "s") +
-                    if (usable > 0) " · " + usable + " can be added as tunnels"
-                    else " · ping only: this list carries no keys"
+                subMessage = (if (nodes.size == 1) tr("Loaded 1 server") else tr("Loaded %s servers", nodes.size)) +
+                    if (usable > 0) tr(" · %s can be added as tunnels", usable)
+                    else tr(" · ping only: this list carries no keys")
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                subMessage = "Subscription error: " + (e.message ?: "failed")
+                subMessage = tr("Subscription error: %s", tr(e.message ?: "failed"))
             } finally {
                 busySub = false
             }
@@ -359,9 +360,9 @@ class ConnectionViewModel @Inject constructor(
         try {
             val saved = store.save(node.name.take(40), node.conf)
             store.select(saved.id)
-            subMessage = "Added " + saved.name + " · selected, hit Connect"
+            subMessage = tr("Added %s · selected, hit Connect", saved.name)
         } catch (e: Exception) {
-            subMessage = "Could not add: " + (e.message ?: "invalid config")
+            subMessage = tr("Could not add: %s", tr(e.message ?: "invalid config"))
         }
     }
 
@@ -375,7 +376,7 @@ class ConnectionViewModel @Inject constructor(
         usable.forEach { n ->
             runCatching { store.save(n.name.take(40), n.conf) }.onSuccess { added++ }
         }
-        subMessage = "Added " + added + " of " + usable.size + " servers"
+        subMessage = tr("Added %s of %s servers", added, usable.size)
     }
 
     fun scanSubscriptionNodes() {
@@ -391,7 +392,7 @@ class ConnectionViewModel @Inject constructor(
         val nodes = subNodes.toList()
         val requestedUrl = subUrl
         busyScan = true
-        subMessage = "Scanning " + subNodes.size + " nodes…"
+        subMessage = tr("Scanning %s nodes…", subNodes.size)
         viewModelScope.launch {
             try {
                 val scanned = withContext(Dispatchers.IO) {
@@ -423,7 +424,7 @@ class ConnectionViewModel @Inject constructor(
                                 completed++
                                 if (subUrl == requestedUrl) {
                                     subNodes = subNodes.map { if (it.id == measured.id) measured else it }
-                                    subMessage = "Scanned " + completed + " of " + nodes.size + " nodes"
+                                    subMessage = tr("Scanned %s of %s nodes", completed, nodes.size)
                                 }
                             }
                             measured
@@ -443,13 +444,13 @@ class ConnectionViewModel @Inject constructor(
                 val best = subNodes.firstOrNull { it.pingMs != null }
                 val skipped = subNodes.count { SubscriptionScan.probeFor(it) == SubscriptionScan.Probe.TUNNEL }
                 subMessage = (if (best != null)
-                    "Best: " + best.name.take(24) + " / " + best.pingMs + "ms (" + best.status + ")"
-                else "No measured nodes responded") +
-                    if (skipped > 0) " / " + skipped + " UDP tunnel(s): connect to test" else ""
+                    tr("Best: %s / %sms (%s)", best.name.take(24), best.pingMs, tr(best.status))
+                else tr("No measured nodes responded")) +
+                    if (skipped > 0) tr(" / %s UDP tunnel(s): connect to test", skipped) else ""
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                subMessage = "Scan failed: " + (e.message ?: "error")
+                subMessage = tr("Scan failed: %s", tr(e.message ?: "error"))
             } finally {
                 busyScan = false
             }
@@ -526,7 +527,7 @@ class ConnectionViewModel @Inject constructor(
             return
         }
         if (state.isLive) {
-            dnsMessage = "DNS set to " + ip.trim() + " · reapplying to the live tunnel"
+            dnsMessage = tr("DNS set to %s · reapplying to the live tunnel", ip.trim())
             return
         }
         val consent = tunnel.prepareVpnIntent()
@@ -539,7 +540,7 @@ class ConnectionViewModel @Inject constructor(
             launcher.launch(consent)
             return
         }
-        dnsMessage = "Applying " + ip.trim() + " to every app…"
+        dnsMessage = tr("Applying %s to every app…", ip.trim())
         tunnel.startSystemDns()
     }
 
@@ -548,7 +549,7 @@ class ConnectionViewModel @Inject constructor(
 
     private fun refreshDnsMessage() {
         val active = systemDns ?: return
-        dnsMessage = "DNS " + active + " is active for every app · it switches back to Android's DNS when you close the app"
+        dnsMessage = tr("DNS %s is active for every app · it switches back to Android's DNS when you close the app", active)
     }
 
     fun onAppClosed() = tunnel.onAppClosed()

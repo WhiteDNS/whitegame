@@ -29,7 +29,7 @@ import androidx.compose.material.icons.outlined.PlayArrow
 import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material.icons.outlined.Stop
 import androidx.compose.material3.Icon
-import androidx.compose.material3.Text
+import com.whitegame.app.ui.components.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -81,6 +81,7 @@ import com.whitegame.app.viewmodel.ConnectionViewModel
 import com.whitegame.app.viewmodel.DnsViewModel
 import com.whitegame.app.viewmodel.GamesViewModel
 import com.whitegame.app.viewmodel.TestViewModel
+import com.whitegame.app.i18n.tr
 
 private val SECTIONS = listOf("DNS", "Configs", "Games", "Speed")
 
@@ -187,7 +188,7 @@ private fun DnsSection(
 
         item {
             VSpace(Space.sm)
-            SectionHeader("All servers", "${vm.rows.size} in the list")
+            SectionHeader("All servers", tr("%s in the list", vm.rows.size))
         }
         if (rows.isEmpty()) {
             item { RowGroup { EmptyState("Empty", "No DNS servers loaded. Tap Update list to fetch the catalog.") } }
@@ -313,7 +314,7 @@ private fun DnsCard(d: DnsItem, active: Boolean, onUse: () -> Unit) {
         if (d.pingMs != null && d.gameAdvice.isNotBlank()) {
             Spacer(Modifier.height(Space.sm))
             Text(
-                "jitter ±" + (d.jitterMs ?: 0) + "ms · loss " + (d.lossPct ?: 0) + "% · " + d.gameAdvice,
+                tr("jitter ±%sms · loss %s%% · %s", d.jitterMs ?: 0, d.lossPct ?: 0, tr(d.gameAdvice)),
                 color = Trace3, style = Type.small, maxLines = 2, overflow = TextOverflow.Ellipsis
             )
         }
@@ -379,8 +380,7 @@ private fun ConfigsSection(vm: TestViewModel = hiltViewModel()) {
         }
         item {
             Notice(
-                "Disconnect WhiteGame’s active tunnel before testing. Each config can use up to 18 MB " +
-                    "and shares its route’s IP address with Cloudflare."
+                "Disconnect WhiteGame’s active tunnel before testing. Each config can use up to 18 MB and shares its route’s IP address with Cloudflare."
             )
         }
         item {
@@ -485,7 +485,7 @@ private fun ProxyCard(n: ProxyNode, onCopy: () -> Unit) {
             }
             if (n.serverRegion.isNotBlank()) {
                 Spacer(Modifier.height(Space.md))
-                Text("Server region · " + n.serverFlag + " " + n.serverRegion, color = Trace2, style = Type.small)
+                Text(tr("Server region · %s %s", n.serverFlag, tr(n.serverRegion)), color = Trace2, style = Type.small)
             }
             if (n.dropAdvice.isNotBlank()) {
                 Spacer(Modifier.height(4.dp))
@@ -542,8 +542,8 @@ private fun ComparisonRouteCard(row: GamesViewModel.RouteRow) {
                 ProbeMetrics(stats.latencyMs, stats.jitterMs, stats.lossPct)
                 Text(when {
                     stats.attempts == 0 -> "Waiting for first response"
-                    stats.successful == 0 -> "${row.lastFailure ?: "No response from this endpoint"} | ${stats.attempts} probes"
-                    else -> "${stats.successful} of ${stats.attempts} probes answered"
+                    stats.successful == 0 -> tr("%s | %s probes", tr(row.lastFailure ?: "No response from this endpoint"), stats.attempts)
+                    else -> tr("%s of %s probes answered", stats.successful, stats.attempts)
                 }, color = Trace3, style = Type.small)
             }
         }
@@ -612,7 +612,7 @@ private fun GamesSection(vm: GamesViewModel = hiltViewModel()) {
             Column(verticalArrangement = Arrangement.spacedBy(Space.sm)) {
                 Row(horizontalArrangement = Arrangement.spacedBy(Space.sm)) {
                     Chip("All titles", !vm.showInstalledOnly, onClick = { if (vm.showInstalledOnly) vm.toggleInstalledOnly() })
-                    Chip("My games (${vm.deviceGames.size})", vm.showInstalledOnly, onClick = { if (!vm.showInstalledOnly) vm.toggleInstalledOnly() })
+                    Chip(tr("My games (%s)", vm.deviceGames.size), vm.showInstalledOnly, onClick = { if (!vm.showInstalledOnly) vm.toggleInstalledOnly() })
                 }
                 Row(horizontalArrangement = Arrangement.spacedBy(Space.sm)) {
                     PrimaryButton(
@@ -670,7 +670,7 @@ private fun GamesSection(vm: GamesViewModel = hiltViewModel()) {
                     EmptyState(
                         "No matches",
                         if (vm.showInstalledOnly) "Try Scan device after installing a game, or choose All titles."
-                        else "No game matches \"" + query + "\"."
+                        else tr("No game matches \"%s\".", query)
                     )
                 }
             }
@@ -740,7 +740,7 @@ private fun GameCard(
                 }
                 Spacer(Modifier.height(3.dp))
                 Text(
-                    game.category + " · " + game.regions.joinToString("/") + " · needs " + game.pingNeed,
+                    tr("%s · %s · needs %s", tr(game.category), game.regions.joinToString("/"), game.pingNeed),
                     color = Trace3, style = Type.small, maxLines = 2, overflow = TextOverflow.Ellipsis
                 )
             }

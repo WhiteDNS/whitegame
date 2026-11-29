@@ -1,5 +1,6 @@
 package com.whitegame.app.ui.screens
 
+import com.whitegame.app.i18n.tr
 import android.graphics.Bitmap
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.layout.Column
@@ -8,7 +9,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Text
+import com.whitegame.app.ui.components.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -77,7 +78,7 @@ internal fun TunnelExportDialog(
                 when {
                     image != null -> Image(
                         bitmap = image,
-                        contentDescription = "Tunnel configuration QR code",
+                        contentDescription = tr("Tunnel configuration QR code"),
                         modifier = Modifier.fillMaxWidth().aspectRatio(1f),
                         filterQuality = FilterQuality.None
                     )

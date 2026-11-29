@@ -20,6 +20,7 @@ import libv2ray.Libv2ray
 import java.util.concurrent.Executors
 import java.util.concurrent.ScheduledFuture
 import java.util.concurrent.TimeUnit
+import com.whitegame.app.i18n.tr
 
 /**
  * Full-device tunnel through the bundled Xray core.
@@ -77,7 +78,7 @@ class XrayVpnService : VpnService() {
             Libv2ray.initCoreEnv(filesDir.absolutePath, "")
             Libv2ray.newCoreController(Callbacks)
         } catch (t: Throwable) {
-            return fail("Xray core unavailable on this device: " + (t.message ?: t.javaClass.simpleName))
+            return fail(tr("Xray core unavailable on this device: %s", tr(t.message ?: t.javaClass.simpleName)))
         }
 
         val pfd = try {
@@ -96,14 +97,14 @@ class XrayVpnService : VpnService() {
                 setConfigureIntent(openApp())
             }.establish()
         } catch (e: Exception) {
-            return fail("VPN establish failed: " + (e.message ?: e.javaClass.simpleName))
+            return fail(tr("VPN establish failed: %s", tr(e.message ?: e.javaClass.simpleName)))
         } ?: return fail("VPN permission is not granted")
 
         try {
             core.startLoop(config, pfd.fd)
         } catch (t: Throwable) {
             runCatching { pfd.close() }
-            return fail("Xray rejected the config: " + (t.message ?: t.javaClass.simpleName))
+            return fail(tr("Xray rejected the config: %s", tr(t.message ?: t.javaClass.simpleName)))
         }
         controller = core
         tun = pfd
@@ -142,10 +143,10 @@ class XrayVpnService : VpnService() {
             try {
                 latency = c.measureDelay(XrayConfig.DELAY_URL)
                 lastOkSec = System.currentTimeMillis() / 1000
-                updateNotification(tunnelName, "Connected · ${latency}ms")
+                updateNotification(tunnelName, tr("Connected · %sms", latency))
             } catch (t: Throwable) {
                 latency = -1
-                emit(XrayBridge.EVENT_PROBLEM) { putExtra(XrayBridge.EXTRA_MESSAGE, "No response through the server: " + (t.message ?: "timeout")) }
+                emit(XrayBridge.EVENT_PROBLEM) { putExtra(XrayBridge.EXTRA_MESSAGE, tr("No response through the server: %s", tr(t.message ?: "timeout"))) }
                 if (lastOkSec == 0L) updateNotification(tunnelName, "Waiting for the server…")
             }
         }, 0, 5, TimeUnit.SECONDS)

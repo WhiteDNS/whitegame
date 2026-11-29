@@ -1,5 +1,6 @@
 package com.whitegame.desktop
 
+import com.whitegame.app.i18n.tr
 import java.awt.RenderingHints
 import java.nio.channels.FileChannel
 import java.nio.file.Files
@@ -26,7 +27,7 @@ fun main() {
                 throw e
             }
         } catch (e: Exception) {
-            JOptionPane.showMessageDialog(null, e.message ?: "Could not start WhiteGame.", "WhiteGame", JOptionPane.ERROR_MESSAGE)
+            JOptionPane.showMessageDialog(null, tr(e.message ?: "Could not start WhiteGame."), "WhiteGame", JOptionPane.ERROR_MESSAGE)
         }
     }
 }

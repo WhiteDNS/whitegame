@@ -1,5 +1,6 @@
 package com.whitegame.desktop
 
+import com.whitegame.app.i18n.tr
 import com.whitegame.app.connection.ConfigException
 import com.whitegame.app.xray.XrayConfig
 import java.awt.BorderLayout
@@ -16,7 +17,7 @@ internal class DesktopConfigEditor(
 ) {
     private val raw = style.editor(text, 12).apply {
         name = "tunnel-config-text"
-        accessibleContext.accessibleName = "Config text"
+        accessibleContext.accessibleName = tr("Config text")
     }
     private val tabs = JPanel(BorderLayout()).apply { isOpaque = false }
     private val view = JPanel(BorderLayout()).apply { isOpaque = false }

@@ -23,5 +23,13 @@ The library exports JNI entry points bound to the class `org.amnezia.awg.GoBacke
 That class is declared in `app/src/main/java/org/amnezia/awg/GoBackend.kt`; its
 package and name are fixed by the symbol names in the binary and must not change.
 
+## Vazirmatn font (app/src/main/res/font/vazirmatn_*.ttf)
+
+Persian interface font, release **v33.003** of Vazirmatn by Saber Rastikerdar.
+Used by the Android app and bundled into the desktop app.
+
+- Upstream: https://github.com/rastikerdar/vazirmatn
+- License:  SIL Open Font License 1.1 — [docs/licenses/Vazirmatn-OFL.txt](docs/licenses/Vazirmatn-OFL.txt)
+
 "WireGuard" is a registered trademark of Jason A. Donenfeld. This application is
 not sponsored or endorsed by WireGuard LLC or AmneziaVPN.

@@ -10,6 +10,7 @@ import org.json.JSONArray
 import org.json.JSONObject
 import javax.inject.Inject
 import javax.inject.Singleton
+import com.whitegame.app.i18n.tr
 
 /** One saved tunnel. [confText] is the source of truth; everything else is derived at save time. */
 data class SavedTunnel(
@@ -143,7 +144,7 @@ class TunnelStore @Inject constructor(
         chunks.forEachIndexed { i, chunk ->
             try {
                 val label = if (chunks.size == 1) nameHint
-                else (nameHint.ifBlank { "Imported" } + " " + (i + 1))
+                else (nameHint.ifBlank { tr("Imported") } + " " + (i + 1))
                 saved += save(label, chunk)
             } catch (e: ConfigException) {
                 errors += "#" + (i + 1) + ": " + e.message

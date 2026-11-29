@@ -5,6 +5,7 @@ import java.net.InetAddress
 import java.net.URLDecoder
 import kotlin.io.encoding.Base64
 import kotlin.io.encoding.ExperimentalEncodingApi
+import com.whitegame.app.i18n.tr
 
 /** Protocol a config speaks. AmneziaWG is WireGuard plus obfuscation fields; Xray runs its own core. */
 enum class TunnelKind(val label: String) {
@@ -112,7 +113,7 @@ data class AwgConfig(
             p.endpoint?.let { ep ->
                 val (host, port) = splitHostPort(ep)
                 val addr = resolve(host)
-                    ?: throw ConfigException("Cannot resolve endpoint host " + host)
+                    ?: throw ConfigException(tr("Cannot resolve endpoint host %s", host))
                 val shown = if (addr is Inet6Address) "[" + addr.hostAddress + "]" else addr.hostAddress
                 sb.append("endpoint=").append(shown).append(':').append(port).append('\n')
             }
@@ -227,8 +228,8 @@ data class AwgConfig(
                 val value = decodeLinkValue(pair.substringAfter('=', ""),
                     preservePlus = key in setOf("publickey", "presharedkey", "psk", "headerprotectionkey"))
                 if (value.any { it == '\r' || it == '\n' })
-                    throw ConfigException("WireGuard link contains a multiline value for $key")
-                if (values.put(key, value) != null) throw ConfigException("Duplicate WireGuard link field: $key")
+                    throw ConfigException(tr("WireGuard link contains a multiline value for %s", key))
+                if (values.put(key, value) != null) throw ConfigException(tr("Duplicate WireGuard link field: %s", key))
             }
             if (privateKey.any { it == '\r' || it == '\n' })
                 throw ConfigException("WireGuard link has an invalid private key")
@@ -241,12 +242,12 @@ data class AwgConfig(
             if (addresses.isEmpty()) throw ConfigException("WireGuard link is missing address")
             values.remove("awg")?.let {
                 if (it !in setOf("1", "1.5", "2", "3", "3.0", "3.1"))
-                    throw ConfigException("Unsupported AmneziaWG link version: $it")
+                    throw ConfigException(tr("Unsupported AmneziaWG link version: %s", it))
             }
             val aliases = mapOf("cpa" to "contentpaddingaddition", "keepalive" to "persistentkeepalive",
                 "allowedip" to "allowedips", "psk" to "presharedkey")
             for ((alias, canonical) in aliases) values.remove(alias)?.let {
-                if (values.put(canonical, it) != null) throw ConfigException("Duplicate WireGuard link field: $canonical")
+                if (values.put(canonical, it) != null) throw ConfigException(tr("Duplicate WireGuard link field: %s", canonical))
             }
             val fields = linkedMapOf<String, String>()
             for (key in listOf("dns", "mtu", "listenport")) values.remove(key)?.let { fields[key] = it }
@@ -255,7 +256,7 @@ data class AwgConfig(
                 "AllowedIPs" to (values.remove("allowedips") ?: "0.0.0.0/0, ::/0"), "Endpoint" to endpoint)
             for (key in listOf("presharedkey", "persistentkeepalive", "reserved"))
                 values.remove(key)?.let { peer[key] = it }
-            if (values.isNotEmpty()) throw ConfigException("Unsupported WireGuard link field: ${values.keys.first()}")
+            if (values.isNotEmpty()) throw ConfigException(tr("Unsupported WireGuard link field: %s", values.keys.first()))
             return parse(buildString {
                 appendLine("[Interface]")
                 appendLine("PrivateKey = $privateKey")
@@ -284,15 +285,15 @@ data class AwgConfig(
             if (e.startsWith("[")) { // [v6]:port
                 val host = e.substringAfter('[').substringBefore(']')
                 val port = e.substringAfterLast("]:", "").toIntOrNull()
-                    ?: throw ConfigException("Endpoint " + e + " is missing a port")
-                if (port !in 1..65535) throw ConfigException("Endpoint port " + port + " is out of range")
+                    ?: throw ConfigException(tr("Endpoint %s is missing a port", e))
+                if (port !in 1..65535) throw ConfigException(tr("Endpoint port %s is out of range", port))
                 return host to port
             }
             val host = e.substringBeforeLast(':', "")
             val port = e.substringAfterLast(':', "").toIntOrNull()
             if (host.isBlank() || port == null)
-                throw ConfigException("Endpoint " + e + " must be host:port")
-            if (port !in 1..65535) throw ConfigException("Endpoint port " + port + " is out of range")
+                throw ConfigException(tr("Endpoint %s must be host:port", e))
+            if (port !in 1..65535) throw ConfigException(tr("Endpoint port %s is out of range", port))
             return host to port
         }
 
@@ -354,9 +355,9 @@ data class AwgConfig(
                             if (isIpLiteral(it)) dns += it else searchDomains += it
                         }
                         "mtu" -> mtu = value.toIntOrNull()
-                            ?: throw ConfigException("MTU " + value + " is not a number")
+                            ?: throw ConfigException(tr("MTU %s is not a number", value))
                         "listenport" -> listenPort = value.toIntOrNull()
-                            ?: throw ConfigException("ListenPort " + value + " is not a number")
+                            ?: throw ConfigException(tr("ListenPort %s is not a number", value))
                         "excludedapplications" -> excluded += splitList(value)
                         "includedapplications" -> included += splitList(value)
                         "reserved" -> defaultReserved = parseReserved(value)
@@ -365,7 +366,7 @@ data class AwgConfig(
                             AMNEZIA_UAPI.containsKey(key) -> amnezia[key] =
                                 if (value.matches(Regex("[0-9 \\t-]+"))) value.filterNot { it.isWhitespace() } else value
                             key in LEGACY_KEYS -> ignored += line.substringBefore('=').trim()
-                            key.matches(Regex("[hsi][0-9]+")) -> throw ConfigException("Unsupported Amnezia field: " + key.uppercase())
+                            key.matches(Regex("[hsi][0-9]+")) -> throw ConfigException(tr("Unsupported Amnezia field: %s", key.uppercase()))
                         }
                     }
                     "peer" -> when (key) {
@@ -393,13 +394,13 @@ data class AwgConfig(
             peers.forEachIndexed { i, p ->
                 if (p.publicKey.startsWith("PASTE"))
                     throw ConfigException("Replace the PublicKey placeholder with your server's public key")
-                Keys.validate(p.publicKey, "Peer " + (i + 1) + " PublicKey")
-                p.presharedKey?.let { Keys.validate(it, "Peer " + (i + 1) + " PresharedKey") }
+                Keys.validate(p.publicKey, tr("Peer %s PublicKey", i + 1))
+                p.presharedKey?.let { Keys.validate(it, tr("Peer %s PresharedKey", i + 1)) }
                 p.endpoint?.let { splitHostPort(it) }
-                p.allowedIps.forEach { validateCidr(it, "Peer " + (i + 1) + " AllowedIPs") }
+                p.allowedIps.forEach { validateCidr(it, tr("Peer %s AllowedIPs", i + 1)) }
             }
             mtu?.let {
-                if (it !in 576..9000) throw ConfigException("MTU " + it + " is out of range (576-9000)")
+                if (it !in 576..9000) throw ConfigException(tr("MTU %s is out of range (576-9000)", it))
             }
             validateAmnezia(amnezia)
             if (peers.any { it.reserved.isNotEmpty() }) {
@@ -438,13 +439,13 @@ data class AwgConfig(
             for (k in listOf("jc", "jmin", "jmax", "s1", "s2", "s3", "s4")) {
                 val v = a[k] ?: continue
                 if (v.toIntOrNull() == null)
-                    throw ConfigException(k.uppercase() + " " + v + " is not a number")
+                    throw ConfigException(tr("%s %s is not a number", k.uppercase(), v))
                 unsignedRange(v, k.uppercase(), 65535)
             }
             val jmin = num("jmin")
             val jmax = num("jmax")
             if (jmin != null && jmax != null && jmin > jmax)
-                throw ConfigException("Jmin (" + jmin + ") must not exceed Jmax (" + jmax + ")")
+                throw ConfigException(tr("Jmin (%s) must not exceed Jmax (%s)", jmin, jmax))
             val headers = listOf("h1", "h2", "h3", "h4").mapNotNull { k ->
                 a[k]?.let { k to unsignedRange(it, k.uppercase()) }
             }
@@ -460,10 +461,10 @@ data class AwgConfig(
             val parts = value.split('-')
             val numbers = parts.map { it.trim().toLongOrNull() }
             if (parts.size !in 1..2 || numbers.any { it == null || it !in 0..max })
-                throw ConfigException("$field must be a number or range between 0 and $max")
+                throw ConfigException(tr("%s must be a number or range between 0 and %s", field, max))
             val low = numbers.first()!!
             val high = numbers.last()!!
-            if (low > high) throw ConfigException("$field range start must not exceed its end")
+            if (low > high) throw ConfigException(tr("%s range start must not exceed its end", field))
             return low..high
         }
 
@@ -489,19 +490,19 @@ data class AwgConfig(
         private fun validateCidr(v: String, field: String) {
             val host = v.substringBefore('/')
             val maskText = v.substringAfter('/', "")
-            if (host.isBlank()) throw ConfigException(field + " " + v + " is not an IP")
+            if (host.isBlank()) throw ConfigException(tr("%s %s is not an IP", field, v))
             val v6 = host.contains(':')
             if (!v6) {
                 val parts = host.split('.')
                 if (parts.size != 4 || parts.any { (it.toIntOrNull() ?: -1) !in 0..255 })
-                    throw ConfigException(field + " " + v + " is not a valid IPv4 address")
+                    throw ConfigException(tr("%s %s is not a valid IPv4 address", field, v))
             }
             if (maskText.isNotEmpty()) {
                 val mask = maskText.toIntOrNull()
-                    ?: throw ConfigException(field + " " + v + " has a non-numeric prefix length")
+                    ?: throw ConfigException(tr("%s %s has a non-numeric prefix length", field, v))
                 val max = if (v6) 128 else 32
                 if (mask !in 0..max)
-                    throw ConfigException(field + " " + v + " prefix must be 0-" + max)
+                    throw ConfigException(tr("%s %s prefix must be 0-%s", field, v, max))
             }
         }
     }
@@ -527,7 +528,7 @@ object Keys {
             throw ConfigException("key is not valid base64")
         }
         if (bytes.size != 32)
-            throw ConfigException("key must decode to 32 bytes (got " + bytes.size + ")")
+            throw ConfigException(tr("key must decode to 32 bytes (got %s)", bytes.size))
         return bytes
     }
 
@@ -535,7 +536,7 @@ object Keys {
         try {
             decode(base64)
         } catch (e: ConfigException) {
-            throw ConfigException(field + ": " + e.message)
+            throw ConfigException(field + ": " + tr(e.message.orEmpty()))
         }
     }
 

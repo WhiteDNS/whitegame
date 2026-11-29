@@ -9,6 +9,7 @@ import java.net.HttpURLConnection
 import java.net.URL
 import javax.inject.Inject
 import javax.inject.Singleton
+import com.whitegame.app.i18n.tr
 
 data class UpdateResult(
     val ok: Boolean,
@@ -85,18 +86,18 @@ class RemoteCatalog @Inject constructor(
             }
             val code = conn.responseCode
             if (code !in 200..299) {
-                return UpdateResult(false, "HTTP $code from server")
+                return UpdateResult(false, tr("HTTP %s from server", code))
             }
             val body = conn.inputStream.bufferedReader().use { it.readText() }
             conn.disconnect()
             val (count, version) = validate(kind, body)
             if (count <= 0) {
-                return UpdateResult(false, "Invalid $kind JSON (0 items)")
+                return UpdateResult(false, tr("Invalid %s JSON (0 items)", kind))
             }
             cache.writeText(body)
-            UpdateResult(true, "$kind updated · $count items", count, version)
+            UpdateResult(true, tr("%s updated · %s items", kind, count), count, version)
         } catch (e: Exception) {
-            UpdateResult(false, "Update failed: ${e.message ?: e.javaClass.simpleName}")
+            UpdateResult(false, tr("Update failed: %s", tr(e.message ?: e.javaClass.simpleName)))
         }
     }
 

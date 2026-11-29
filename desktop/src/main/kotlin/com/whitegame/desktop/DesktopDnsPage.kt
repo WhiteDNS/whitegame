@@ -7,6 +7,7 @@ import javax.swing.JPanel
 import javax.swing.ListCellRenderer
 import javax.swing.ListSelectionModel
 import javax.swing.border.EmptyBorder
+import com.whitegame.app.i18n.tr
 
 internal fun desktopDnsPage(
     ui: DesktopStyle,
@@ -27,11 +28,11 @@ internal fun desktopDnsPage(
     )
     val search = ui.field(drafts.dnsSearch).apply {
         name = "dns-provider-search"
-        accessibleContext.accessibleName = "Find DNS provider or IP"
+        accessibleContext.accessibleName = tr("Find DNS provider or IP")
     }
     val extraIps = ui.field(drafts.extraResolverIps).apply {
         name = "dns-extra-ips"
-        accessibleContext.accessibleName = "Extra resolver IPs for this scan"
+        accessibleContext.accessibleName = tr("Extra resolver IPs for this scan")
         onEdit { drafts.extraResolverIps = it }
         isEnabled = idle
     }
@@ -40,7 +41,7 @@ internal fun desktopDnsPage(
     var filtering = false
     val list = JList<DesktopDnsResolver>().apply {
         name = "dns-provider-list"
-        accessibleContext.accessibleName = "DNS providers"
+        accessibleContext.accessibleName = tr("DNS providers")
         selectionMode = ListSelectionModel.SINGLE_SELECTION
         background = ui.inset
         foreground = ui.trace
@@ -62,14 +63,15 @@ internal fun desktopDnsPage(
                 val report = value?.let { reports[it.addressKey] }
                 provider.text = value?.name.orEmpty()
                 address.text = value?.address.orEmpty()
-                outcome.text = when {
+                outcome.text = tr(when {
                     value == null -> ""
                     report == null -> "Untested"
                     report.latencyMs == null -> "No response"
                     else -> measurementValue(report.latencyMs, "ms")
-                }
+                })
                 provider.foreground = ui.trace
                 address.foreground = ui.trace2
+                outcome.font = ui.fit(outcome.text, ui.monoSmall)
                 outcome.foreground = when {
                     value == null || report == null -> ui.trace3
                     else -> ui.latencyColor(report.latencyMs)
@@ -118,7 +120,7 @@ internal fun desktopDnsPage(
                 if (entry.custom) ui.grid(
                     ui.button("Edit resolver", enabled = idle) { dialogs.editDnsResolver(entry) },
                     ui.button("Remove", enabled = idle) {
-                        if (dialogs.confirm("Remove ${entry.name} from the DNS catalog?", "Remove resolver")) {
+                        if (dialogs.confirm(tr("Remove %s from the DNS catalog?", entry.name), "Remove resolver")) {
                             dispatch(DesktopAction.DeleteDnsResolver(entry.id))
                         }
                     }
@@ -150,7 +152,7 @@ internal fun desktopDnsPage(
             if (position >= 0) list.ensureIndexIsVisible(position)
         }
         filtering = false
-        matches.text = "Showing ${entries.size} of ${resolvers.size} resolvers"
+        matches.text = tr("Showing %s of %s resolvers", entries.size, resolvers.size)
         renderSelection()
     }
 
@@ -186,7 +188,7 @@ internal fun desktopDnsPage(
             filterProviders()
         },
         if (reports.isEmpty()) ui.label("No DNS tests yet", ui.small, ui.trace2) else
-            ui.label("${reports.size} tested · $responded responded · ${reports.size - responded} no response", ui.small, ui.trace2),
+            ui.label(tr("%s tested · %s responded · %s no response", reports.size, responded, reports.size - responded), ui.small, ui.trace2),
         matches,
         ui.scroll(list, height = list.fixedCellHeight * 6),
         ui.button("Save report", enabled = idle && reports.isNotEmpty()) {

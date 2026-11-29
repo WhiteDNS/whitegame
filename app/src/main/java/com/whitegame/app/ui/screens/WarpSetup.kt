@@ -4,7 +4,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.material3.Text
+import com.whitegame.app.ui.components.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -26,6 +26,7 @@ import com.whitegame.app.ui.theme.Space
 import com.whitegame.app.ui.theme.Trace2
 import com.whitegame.app.ui.theme.Type
 import com.whitegame.app.viewmodel.WarpViewModel
+import com.whitegame.app.i18n.tr
 
 @Composable
 fun WarpSetup(vm: WarpViewModel = hiltViewModel()) {
@@ -64,6 +65,6 @@ fun WarpSetup(vm: WarpViewModel = hiltViewModel()) {
         }
         if (vm.busy && !vm.registering) TextButton(onClick = vm::stop) { Text("Stop", color = Trace2, style = Type.small) }
         if (vm.message.isNotBlank()) { VSpace(Space.sm); Notice(vm.message, emphasis = true) }
-        vm.measurements.forEach { Notice(it.endpoint + " · " + (it.ms?.let { ms -> "${ms}ms" } ?: it.error.ifBlank { "No tunnel response" })) }
+        vm.measurements.forEach { Notice(it.endpoint + " · " + (it.ms?.let { ms -> "${ms}ms" } ?: tr(it.error.ifBlank { "No tunnel response" }))) }
     }
 }

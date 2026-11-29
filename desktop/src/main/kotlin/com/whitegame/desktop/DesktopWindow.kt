@@ -1,5 +1,8 @@
 package com.whitegame.desktop
 
+import com.whitegame.app.i18n.Language
+import com.whitegame.app.i18n.Tr
+import com.whitegame.app.i18n.tr
 import java.awt.BorderLayout
 import java.awt.Component
 import java.awt.Container
@@ -124,7 +127,7 @@ internal class DesktopWindow(private val actions: DesktopActions) : JFrame("Whit
         val body = visibleState()
         val headerKey = listOf(page, navigation.canGoBack, state.engineSummary.takeIf { page == DesktopPage.CONNECT })
         val tabs = page to networkTab
-        val paletteChanged = view.style.dark != state.dark
+        val paletteChanged = view.style.dark != state.dark || view.style.rtl != Tr.isRtl
         val replaceBody = paletteChanged || bodyState != body
         val rebuildChrome = paletteChanged || headerState != headerKey || tabState != tabs
         val oldPosition = scrollPosition ?: view.pane.verticalScrollBar.value
@@ -175,6 +178,8 @@ internal class DesktopWindow(private val actions: DesktopActions) : JFrame("Whit
         }
         val feedbackChanged = view.showFeedback(state.busy, state.notice)
         if (replaceBody || rebuildChrome || feedbackChanged || scrollPosition != null) {
+            title = tr("WhiteGame")
+            style.orient(view.shell)
             validate()
             if (view.pane.verticalScrollBar.value != oldPosition) view.pane.verticalScrollBar.value = oldPosition
             focus?.let { selection ->
@@ -210,12 +215,21 @@ internal class DesktopWindow(private val actions: DesktopActions) : JFrame("Whit
         val theme = style.button(if (state.dark) "Light mode" else "Dark mode") {
             actions.dispatch(DesktopAction.Theme(!state.dark))
         }.apply {
-            val action = if (state.dark) "Switch to light mode" else "Switch to dark mode"
+            val action = tr(if (state.dark) "Switch to light mode" else "Switch to dark mode")
             toolTipText = action
             accessibleContext.accessibleName = action
         }
-        val engines = if (page != DesktopPage.CONNECT || state.engineSummary.isBlank()) theme
-        else style.split(style.label(state.engineSummary, style.monoSmall, style.trace2), theme)
+        val nextLanguage = if (Tr.language == Language.PERSIAN) Language.ENGLISH else Language.PERSIAN
+        // Named in its own language, so someone who cannot read the current one still finds it.
+        val language = style.button(nextLanguage.nativeName) {
+            actions.dispatch(DesktopAction.SetLanguage(nextLanguage))
+        }.apply {
+            toolTipText = if (nextLanguage == Language.PERSIAN) "تغییر زبان به فارسی" else "Switch to English"
+            accessibleContext.accessibleName = toolTipText
+        }
+        val switches = style.split(language, theme, gap = DesktopSpace.sm)
+        val engines = if (page != DesktopPage.CONNECT || state.engineSummary.isBlank()) switches
+        else style.split(style.label(state.engineSummary, style.monoSmall, style.trace2), switches)
         val controls = if (!navigation.canGoBack) engines else style.split(
             style.button("Back", action = ::goBack).apply { toolTipText = "Go back (Alt+Left or Esc)" },
             engines
@@ -287,7 +301,10 @@ internal class DesktopWindow(private val actions: DesktopActions) : JFrame("Whit
     private class WindowView(val style: DesktopStyle, onStop: () -> Unit) {
         val header = slot().apply { border = EmptyBorder(DesktopSpace.edge, DesktopSpace.edge, DesktopSpace.sm, DesktopSpace.edge) }
         val networkTabs = slot().apply { border = EmptyBorder(0, DesktopSpace.edge, DesktopSpace.sm, DesktopSpace.edge) }
-        val navigation = slot().apply { border = EmptyBorder(DesktopSpace.edge, DesktopSpace.edge, DesktopSpace.edge, 0) }
+        val navigation = slot().apply {
+            border = if (style.rtl) EmptyBorder(DesktopSpace.edge, 0, DesktopSpace.edge, DesktopSpace.edge)
+            else EmptyBorder(DesktopSpace.edge, DesktopSpace.edge, DesktopSpace.edge, 0)
+        }
         val content = DesktopScrollContent().apply {
             isOpaque = false
             border = EmptyBorder(DesktopSpace.sm, DesktopSpace.edge, DesktopSpace.xl, DesktopSpace.edge)
@@ -306,7 +323,7 @@ internal class DesktopWindow(private val actions: DesktopActions) : JFrame("Whit
             override fun paintComponent(g: java.awt.Graphics) = style.paintBackdrop(g, width, height)
         }.apply {
             background = style.ink
-            add(navigation, BorderLayout.WEST)
+            add(navigation, BorderLayout.LINE_START)
             add(slot().apply {
                 add(slot().apply {
                     add(header, BorderLayout.NORTH)
@@ -318,7 +335,7 @@ internal class DesktopWindow(private val actions: DesktopActions) : JFrame("Whit
         }
 
         fun showFeedback(busy: String?, notice: String): Boolean {
-            val text = listOfNotNull(busy, notice.takeIf(String::isNotBlank)).joinToString("\n")
+            val text = listOfNotNull(busy, notice.takeIf(String::isNotBlank)).joinToString("\n") { tr(it) }
             val visible = text.isNotBlank()
             val stoppable = busy != null
             val layoutChanged = feedback.isVisible != visible || stop.isVisible != stoppable
