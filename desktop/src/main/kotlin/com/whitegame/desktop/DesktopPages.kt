@@ -120,6 +120,7 @@ internal class DesktopPages(
                         else -> "Connect"
                     },
                     primary = !isLive,
+                    wide = true,
                     enabled = idle && model.phase != DesktopPhase.CONNECTING &&
                         model.phase != DesktopPhase.DISCONNECTING && (isLive || model.recoveryRequired || selected != null)
                 ) {
@@ -560,10 +561,16 @@ internal fun DesktopStyle.resultText(value: String, font: Font = small, foregrou
         setSize(300, Short.MAX_VALUE.toInt())
     }
     val lineHeight = text.getFontMetrics(font).height
-    val height = text.preferredSize.height.coerceAtLeast(lineHeight)
-    text.maximumSize = Dimension(Int.MAX_VALUE, height)
-    return if (height > lineHeight * 4) scroll(text, height = lineHeight * 4).apply {
+    if (value.length < 400) return text
+    // Long diagnostics scroll after four lines; the box is only as tall as the text at its real width.
+    return object : javax.swing.JScrollPane(text) {
+        override fun getPreferredSize() = Dimension(super.getPreferredSize().width, minOf(text.preferredSize.height, lineHeight * 4))
+        override fun getMaximumSize() = Dimension(Int.MAX_VALUE, preferredSize.height)
+    }.apply {
+        border = javax.swing.border.EmptyBorder(0, 0, 0, 0)
+        isOpaque = false
+        viewport.isOpaque = false
         text.isFocusable = true
         horizontalScrollBarPolicy = javax.swing.ScrollPaneConstants.HORIZONTAL_SCROLLBAR_NEVER
-    } else text
+    }
 }

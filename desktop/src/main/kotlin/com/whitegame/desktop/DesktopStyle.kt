@@ -75,21 +75,20 @@ internal class DesktopStyle(val dark: Boolean) {
     private val glow = Color(if (dark) 0x473FBE90 else 0x384BAE87, true)
     /** Fixed at construction; a language switch builds a new style, like a theme switch. */
     val rtl = Tr.isRtl
-    private val face = if (rtl) persian else sans
-    // Persian glyphs sit smaller than Latin at the same point size.
-    private val bump = if (rtl) 1 else 0
-    val brand = Font(face, Font.BOLD, 28)
-    val title = Font(face, Font.BOLD, 19)
-    val subtitle = Font(face, Font.BOLD, 15 + bump)
-    val body = Font(face, Font.PLAIN, 14 + bump)
-    val small = Font(face, Font.PLAIN, 12 + bump)
-    val buttonFont = Font(face, Font.BOLD, 14 + bump)
+    // One bundled family (Vazirmatn carries Latin and Persian) in real weights: Java renders it
+    // smoother than hinted system faces, and nothing is synthetically emboldened.
+    val brand = typeface(SEMIBOLD, 26f)
+    val title = typeface(SEMIBOLD, 18f)
+    val subtitle = typeface(MEDIUM, 15f)
+    val body = typeface(REGULAR, 14f)
+    val small = typeface(REGULAR, 13f)
+    val buttonFont = typeface(MEDIUM, 14f)
     val mono = Font(monoFamily, Font.PLAIN, 13)
-    val monoSmall = mono.deriveFont(11f)
-    val readout = mono.deriveFont(Font.BOLD, 46f)
+    val monoSmall = mono.deriveFont(12f)
+    val readout = typeface(SEMIBOLD, 40f)
     // Letter tracking would split joined Persian letters apart.
-    private val legendFont = Font(face, Font.BOLD, 10 + bump)
-        .let { if (rtl) it else it.deriveFont(mapOf(TextAttribute.TRACKING to 0.10f)) }
+    private val legendFont = typeface(SEMIBOLD, 11f)
+        .let { if (rtl) it else it.deriveFont(mapOf(TextAttribute.TRACKING to 0.06f)) }
     val orientation: ComponentOrientation =
         if (rtl) ComponentOrientation.RIGHT_TO_LEFT else ComponentOrientation.LEFT_TO_RIGHT
 
@@ -156,7 +155,7 @@ internal class DesktopStyle(val dark: Boolean) {
     /** Mono faces have no Persian glyphs; Persian text in a mono slot uses the interface face instead. */
     fun fit(text: String, font: Font): Font =
         if (font.family == mono.family && hasPersian(text))
-            Font(persian, font.style, font.size + 1)
+            typeface(REGULAR, font.size2D + 1)
         else font
 
     fun legend(value: String, foreground: Color = trace2) = label(tr(value).uppercase(Locale.ROOT), legendFont, foreground)
@@ -189,42 +188,60 @@ internal class DesktopStyle(val dark: Boolean) {
         maximumSize = Dimension(Int.MAX_VALUE, 1)
     }
 
-    fun split(left: JComponent, trailing: JComponent, gap: Int = DesktopSpace.md) =
-        JPanel(BorderLayout(gap, 0)).apply {
+    // Rows and cards report their current preferred height as their maximum, so wrapped text that
+    // gains a line on a narrow window grows the container instead of being clipped.
+    fun split(left: JComponent, trailing: JComponent, gap: Int = DesktopSpace.md): JPanel =
+        object : JPanel(BorderLayout(gap, 0)) {
+            override fun getMaximumSize() = Dimension(Int.MAX_VALUE, preferredSize.height)
+        }.apply {
             isOpaque = false
             add(left, BorderLayout.CENTER)
             add(trailing, BorderLayout.LINE_END)
-            maximumSize = Dimension(Int.MAX_VALUE, preferredSize.height)
         }
 
     /** A card; `glass` floats it over the backdrop (status instrument, navigation, tab tracks). */
     fun box(content: JComponent, glass: Boolean = false, padded: Boolean = true): JPanel =
         object : JPanel(BorderLayout()) {
+            override fun getMaximumSize() = Dimension(Int.MAX_VALUE, preferredSize.height)
             init {
                 isOpaque = false
-                if (padded) border = EmptyBorder(DesktopSpace.lg, DesktopSpace.lg, DesktopSpace.lg, DesktopSpace.lg)
+                if (padded) border = EmptyBorder(DesktopSpace.lg, DesktopSpace.lg + 2, DesktopSpace.lg, DesktopSpace.lg + 2)
                 add(content, BorderLayout.CENTER)
             }
             override fun paintComponent(g: Graphics) {
                 val brush = graphics(g)
-                val radius = if (glass) 32.0 else 24.0
+                val radius = if (glass) 20.0 else 16.0
                 val outline = RoundRectangle2D.Double(0.5, 0.5, width - 1.0, height - 1.0, radius, radius)
                 if (glass) paintGlass(brush, outline, height, radius) else {
                     brush.color = panel
                     brush.fill(outline)
-                    brush.color = line
+                    brush.color = lineSoft
                     brush.draw(outline)
                 }
                 brush.dispose()
                 super.paintComponent(g)
             }
-        }.apply { maximumSize = Dimension(Int.MAX_VALUE, preferredSize.height) }
+        }
 
     fun section(title: String, description: String = ""): JComponent =
         if (description.isBlank()) column(legend(title), gap = DesktopSpace.xs)
         else column(legend(title), label(description, small, trace3), gap = DesktopSpace.xs)
 
-    fun paragraph(value: String, rows: Int = 2, foreground: Color = trace2) = JTextArea(tr(value), rows, 20).apply {
+    /** Wrapped text whose height follows its real width, so cards never keep blank lines. */
+    private class WrappingText(text: String, rows: Int) : JTextArea(text, rows, 20) {
+        override fun getMaximumSize() = Dimension(Int.MAX_VALUE, preferredSize.height)
+        override fun setBounds(x: Int, y: Int, width: Int, height: Int) {
+            val widthChanged = width != this.width
+            super.setBounds(x, y, width, height)
+            if (widthChanged && preferredSize.height != height) javax.swing.SwingUtilities.invokeLater {
+                // Inside a capped scroll box the box itself must re-measure, not just its viewport.
+                val outer = (parent as? javax.swing.JViewport)?.parent?.parent ?: parent
+                outer?.revalidate()
+            }
+        }
+    }
+
+    fun paragraph(value: String, rows: Int = 0, foreground: Color = trace2): JTextArea = WrappingText(tr(value), rows).apply {
         isEditable = false
         isFocusable = false
         isOpaque = false
@@ -233,14 +250,13 @@ internal class DesktopStyle(val dark: Boolean) {
         caretPosition = 0
         font = small
         this.foreground = foreground
-        maximumSize = Dimension(Int.MAX_VALUE, preferredSize.height)
     }
 
-    fun notice(value: String, rows: Int = 2) = box(paragraph(value, rows))
+    fun notice(value: String, rows: Int = 0) = box(paragraph(value, rows))
 
     fun dataRow(label: String, value: String): JComponent =
         split(this.label(label, body, trace2), this.label(value, mono)).apply {
-            border = EmptyBorder(DesktopSpace.sm, DesktopSpace.md, DesktopSpace.sm, DesktopSpace.md)
+            border = EmptyBorder(DesktopSpace.sm, DesktopSpace.lg, DesktopSpace.sm, DesktopSpace.lg)
             maximumSize = Dimension(Int.MAX_VALUE, preferredSize.height)
         }
 
@@ -252,7 +268,14 @@ internal class DesktopStyle(val dark: Boolean) {
         padded = false
     )
 
-    fun button(value: String, primary: Boolean = false, enabled: Boolean = true, action: () -> Unit): JButton =
+    /**
+     * Buttons fit their label (Fluent sizing) so short actions do not stretch into empty bars;
+     * [wide] fills the row for a page's main action. [compact] is the 32 px toolbar size.
+     */
+    fun button(
+        value: String, primary: Boolean = false, enabled: Boolean = true,
+        wide: Boolean = false, compact: Boolean = false, action: () -> Unit
+    ): JButton =
         object : JButton() {
             init {
                 putClientProperty("html.disable", true)
@@ -263,38 +286,41 @@ internal class DesktopStyle(val dark: Boolean) {
                 isBorderPainted = false
                 isFocusPainted = false
                 isRolloverEnabled = true
+                // A mouse click does not leave a focus ring behind; Tab still reaches the button.
+                isRequestFocusEnabled = false
                 isEnabled = enabled
-                border = EmptyBorder(DesktopSpace.xs, DesktopSpace.sm, DesktopSpace.xs, DesktopSpace.sm)
+                if (compact) font = typeface(MEDIUM, 13f)
+                border = EmptyBorder(0, if (compact) DesktopSpace.md else DesktopSpace.lg, 0, if (compact) DesktopSpace.md else DesktopSpace.lg)
                 cursor = Cursor.getPredefinedCursor(Cursor.HAND_CURSOR)
-                preferredSize = Dimension(super.getPreferredSize().width, 42)
-                maximumSize = Dimension(Int.MAX_VALUE, preferredSize.height)
+                val height = if (compact) 32 else if (wide && primary) 40 else 34
+                preferredSize = Dimension(super.getPreferredSize().width, height)
+                minimumSize = preferredSize
+                maximumSize = Dimension(if (wide) Int.MAX_VALUE else preferredSize.width, height)
                 addActionListener { action() }
             }
             override fun paintComponent(g: Graphics) {
                 val brush = graphics(g)
-                val pill = height - 1.0
-                val bounds = RoundRectangle2D.Double(0.5, 0.5, width - 1.0, height - 1.0, pill, pill)
-                when {
-                    !isEnabled -> { brush.color = inset; brush.fill(bounds) }
-                    primary -> {
-                        brush.paint = if (model.isPressed) accent as java.awt.Paint
-                            else GradientPaint(0f, 0f, accent, width.toFloat(), height.toFloat(), accentEnd)
-                        brush.fill(bounds)
-                    }
-                    model.isRollover || hasFocus() -> { brush.color = inset; brush.fill(bounds) }
-                    else -> paintGlass(brush, bounds, height, pill)
-                }
+                val bounds = RoundRectangle2D.Double(0.5, 0.5, width - 1.0, height - 1.0, CONTROL_ARC, CONTROL_ARC)
                 brush.color = when {
+                    !isEnabled -> inset
+                    primary -> if (model.isPressed) accentEnd else if (model.isRollover) accentEnd else accent
+                    model.isPressed -> lineSoft
+                    model.isRollover -> inset
+                    else -> panel
+                }
+                brush.fill(bounds)
+                brush.color = when {
+                    hasFocus() -> accentEnd
                     primary && isEnabled -> accent
-                    hasFocus() -> accent
                     else -> line
                 }
                 brush.draw(bounds)
-                if (primary && hasFocus()) {
-                    brush.color = onAccent
-                    brush.draw(RoundRectangle2D.Double(3.5, 3.5, width - 7.0, height - 7.0, pill - 7, pill - 7))
-                }
                 brush.dispose()
+                foreground = when {
+                    !isEnabled -> trace3
+                    primary -> onAccent
+                    else -> trace
+                }
                 super.paintComponent(g)
             }
         }
@@ -314,31 +340,31 @@ internal class DesktopStyle(val dark: Boolean) {
 
     /** A switch instead of the platform check box: track and knob show on/off, the label names it. */
     private val switchIcon = object : Icon {
-        override fun getIconWidth() = 40
-        override fun getIconHeight() = 24
+        override fun getIconWidth() = 36
+        override fun getIconHeight() = 20
         override fun paintIcon(c: Component, g: Graphics, x: Int, y: Int) {
             val button = c as AbstractButton
             val on = button.isSelected
             val brush = graphics(g)
             brush.color = if (!button.isEnabled) inset else if (on) accent else inset
-            brush.fillRoundRect(x, y, 40, 24, 24, 24)
-            brush.color = if (on && button.isEnabled) accent else if (button.hasFocus()) accent else line
-            brush.drawRoundRect(x, y, 39, 23, 24, 24)
+            brush.fillRoundRect(x, y, 36, 20, 20, 20)
+            brush.color = if (on && button.isEnabled) accent else if (button.hasFocus()) accentEnd else line
+            brush.drawRoundRect(x, y, 35, 19, 20, 20)
             brush.color = if (on) onAccent else trace2
-            brush.fillOval(if (on) x + 19 else x + 3, y + 3, 18, 18)
+            brush.fillOval(if (on) x + 19 else x + 3, y + 3, 14, 14)
             brush.dispose()
         }
     }
 
     fun field(value: String = "", columns: Int = 20) = JTextField(value, columns).apply {
         applyFieldStyle(this)
-        preferredSize = Dimension(preferredSize.width, 37)
+        preferredSize = Dimension(preferredSize.width, 34)
         maximumSize = Dimension(Int.MAX_VALUE, preferredSize.height)
     }
 
     fun password() = JPasswordField(20).apply {
         applyFieldStyle(this)
-        preferredSize = Dimension(preferredSize.width, 37)
+        preferredSize = Dimension(preferredSize.width, 34)
         maximumSize = Dimension(Int.MAX_VALUE, preferredSize.height)
     }
 
@@ -356,7 +382,7 @@ internal class DesktopStyle(val dark: Boolean) {
         field.selectedTextColor = onAccent
         field.font = mono
         field.border = BorderFactory.createCompoundBorder(
-            LineBorder(line, 1, true), EmptyBorder(DesktopSpace.sm, DesktopSpace.md, DesktopSpace.sm, DesktopSpace.md)
+            LineBorder(line, 1, true), EmptyBorder(DesktopSpace.xs + 2, DesktopSpace.md, DesktopSpace.xs + 2, DesktopSpace.md)
         )
     }
 
@@ -369,6 +395,10 @@ internal class DesktopStyle(val dark: Boolean) {
             else ScrollPaneConstants.HORIZONTAL_SCROLLBAR_NEVER
         verticalScrollBar.setUI(monochromeScrollBar())
         horizontalScrollBar.setUI(monochromeScrollBar())
+        // Transparent tracks: an opaque bar paints the look-and-feel's white behind the thumb.
+        verticalScrollBar.isOpaque = false
+        horizontalScrollBar.isOpaque = false
+        verticalScrollBar.preferredSize = Dimension(10, 0)
         verticalScrollBar.unitIncrement = 20
         if (height != null) {
             preferredSize = Dimension(1, height)
@@ -392,7 +422,7 @@ internal class DesktopStyle(val dark: Boolean) {
         override fun paintThumb(g: Graphics, c: JComponent, thumbBounds: java.awt.Rectangle) {
             if (thumbBounds.isEmpty) return
             val brush = graphics(g)
-            brush.color = line
+            brush.color = if (isThumbRollover) trace3 else line
             val w = minOf(thumbBounds.width, thumbBounds.height) - 4
             brush.fillRoundRect(thumbBounds.x + 2, thumbBounds.y + 2, thumbBounds.width - 4, thumbBounds.height - 4, w, w)
             brush.dispose()
@@ -409,32 +439,37 @@ internal class DesktopStyle(val dark: Boolean) {
     }
 
     /** Segment inside a glass track; the active one is filled emerald. */
-    fun tab(value: String, active: Boolean, navigate: () -> Unit): JComponent = navButton(value, active, navigate) { brush, w, h ->
+    fun tab(value: String, active: Boolean, navigate: () -> Unit): JComponent = navButton(value, active, navigate, rail = false) { brush, w, h ->
         val text = tr(value)
-        brush.font = buttonFont.deriveFont(13f + bump)
+        brush.font = typeface(if (active) SEMIBOLD else MEDIUM, 14f)
         brush.drawString(text, (w - brush.fontMetrics.stringWidth(text)) / 2, (h + brush.fontMetrics.ascent - brush.fontMetrics.descent) / 2)
-    }.apply { preferredSize = Dimension(96, 36) }
+    }.apply { preferredSize = Dimension(96, 32) }
 
     /** Side-rail destination with a drawn icon, so it renders the same on Windows and Linux. */
     fun railItem(value: String, icon: DesktopIcon, active: Boolean, navigate: () -> Unit): JComponent =
-        navButton(value, active, navigate) { brush, w, h ->
+        navButton(value, active, navigate, rail = true) { brush, w, h ->
             val text = tr(value)
-            brush.font = buttonFont.deriveFont(if (active) Font.BOLD else Font.PLAIN, 14f + bump)
+            brush.font = typeface(if (active) SEMIBOLD else REGULAR, 14f)
             val baseline = (h + brush.fontMetrics.ascent - brush.fontMetrics.descent) / 2
+            val iconColor = if (active) accent else trace2
             // Persian mirrors the row: icon on the right, label right-aligned before it.
             if (rtl) {
-                drawIcon(brush, icon, w - 32, (h - 18) / 2)
-                brush.drawString(text, w - 44 - brush.fontMetrics.stringWidth(text), baseline)
+                brush.color = iconColor
+                drawIcon(brush, icon, w - 34, (h - 18) / 2)
+                brush.color = if (active) trace else trace2
+                brush.drawString(text, w - 46 - brush.fontMetrics.stringWidth(text), baseline)
             } else {
-                drawIcon(brush, icon, 14, (h - 18) / 2)
-                brush.drawString(text, 44, baseline)
+                brush.color = iconColor
+                drawIcon(brush, icon, 16, (h - 18) / 2)
+                brush.color = if (active) trace else trace2
+                brush.drawString(text, 46, baseline)
             }
         }.apply {
-            preferredSize = Dimension(176, 44)
-            maximumSize = Dimension(Int.MAX_VALUE, 44)
+            preferredSize = Dimension(188, 38)
+            maximumSize = Dimension(Int.MAX_VALUE, 38)
         }
 
-    private fun navButton(value: String, active: Boolean, navigate: () -> Unit, paint: (Graphics2D, Int, Int) -> Unit) =
+    private fun navButton(value: String, active: Boolean, navigate: () -> Unit, rail: Boolean, paint: (Graphics2D, Int, Int) -> Unit) =
         object : JButton() {
             init {
                 isContentAreaFilled = false
@@ -442,6 +477,7 @@ internal class DesktopStyle(val dark: Boolean) {
                 isFocusPainted = false
                 isRolloverEnabled = true
                 margin = Insets(0, 0, 0, 0)
+                isRequestFocusEnabled = false
                 toolTipText = tr(value)
                 getAccessibleContext().accessibleName = tr(value)
                 cursor = Cursor.getPredefinedCursor(Cursor.HAND_CURSOR)
@@ -449,19 +485,30 @@ internal class DesktopStyle(val dark: Boolean) {
             }
             override fun paintComponent(g: Graphics) {
                 val brush = graphics(g)
-                val pill = RoundRectangle2D.Double(0.5, 0.5, width - 1.0, height - 1.0, height - 1.0, height - 1.0)
-                if (active) {
-                    brush.paint = GradientPaint(0f, 0f, accent, width.toFloat(), height.toFloat(), accentEnd)
-                    brush.fill(pill)
-                } else if (hasFocus() || model.isRollover) {
-                    brush.color = inset
-                    brush.fill(pill)
+                val shape = RoundRectangle2D.Double(0.5, 0.5, width - 1.0, height - 1.0, CONTROL_ARC, CONTROL_ARC)
+                when {
+                    // Rail: a soft fill plus a short accent bar at the leading edge, as in Windows 11 navigation.
+                    active && rail -> {
+                        brush.color = accentSoft
+                        brush.fill(shape)
+                        brush.color = accent
+                        val bar = RoundRectangle2D.Double(if (rtl) width - 4.0 else 1.0, height * 0.28, 3.0, height * 0.44, 3.0, 3.0)
+                        brush.fill(bar)
+                    }
+                    active -> {
+                        brush.color = accent
+                        brush.fill(shape)
+                    }
+                    hasFocus() || model.isRollover -> {
+                        brush.color = inset
+                        brush.fill(shape)
+                    }
                 }
                 if (hasFocus()) {
-                    brush.color = if (active) onAccent else accent
-                    brush.draw(RoundRectangle2D.Double(2.5, 2.5, width - 5.0, height - 5.0, height - 5.0, height - 5.0))
+                    brush.color = accentEnd
+                    brush.draw(shape)
                 }
-                brush.color = if (active) onAccent else trace2
+                brush.color = if (active && !rail) onAccent else trace2
                 paint(brush, width, height)
                 brush.dispose()
             }
@@ -469,11 +516,11 @@ internal class DesktopStyle(val dark: Boolean) {
 
     /** The navigation rail: a glass column of destinations. */
     fun rail(vararg items: JComponent): JComponent = box(
-        column(*items, gap = DesktopSpace.xs).apply { border = EmptyBorder(DesktopSpace.sm, 0, 0, 0) }.let {
+        column(*items, gap = 2).let {
             JPanel(BorderLayout()).apply { isOpaque = false; add(it, BorderLayout.NORTH) }
-        },
-        glass = true, padded = true
-    )
+        }.apply { border = EmptyBorder(DesktopSpace.sm, DesktopSpace.sm, DesktopSpace.sm, DesktopSpace.sm) },
+        padded = false
+    ).apply { preferredSize = Dimension(208, 1) }
 
     private fun drawIcon(brush: Graphics2D, icon: DesktopIcon, x: Int, y: Int) {
         brush.stroke = BasicStroke(1.8f, BasicStroke.CAP_ROUND, BasicStroke.JOIN_ROUND)
@@ -531,8 +578,14 @@ internal class DesktopStyle(val dark: Boolean) {
 
     private fun graphics(g: Graphics) = (g.create() as Graphics2D).apply {
         setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON)
-        setRenderingHint(RenderingHints.KEY_TEXT_ANTIALIASING, RenderingHints.VALUE_TEXT_ANTIALIAS_ON)
+        setRenderingHint(RenderingHints.KEY_STROKE_CONTROL, RenderingHints.VALUE_STROKE_PURE)
+        // The desktop's own text mode (ClearType on Windows) so drawn labels match Swing's.
+        for ((key, value) in textHints) if (key is RenderingHints.Key) setRenderingHint(key, value)
+        setRenderingHint(RenderingHints.KEY_FRACTIONALMETRICS, RenderingHints.VALUE_FRACTIONALMETRICS_ON)
     }
+
+    private fun typeface(weight: String, size: Float): Font =
+        faces[weight]?.deriveFont(size) ?: Font(sans, if (weight == REGULAR) Font.PLAIN else Font.BOLD, size.toInt())
 
     private companion object {
         private val installed by lazy {
@@ -544,18 +597,30 @@ internal class DesktopStyle(val dark: Boolean) {
         // Segoe UI ships with Windows; the rest are common Linux desktop faces.
         val sans by lazy { pick("Segoe UI", "Inter", "Noto Sans", "Ubuntu", "Cantarell", "DejaVu Sans", fallback = Font.SANS_SERIF) }
 
-        /** Bundled Vazirmatn, so Persian looks the same on every Windows and Linux machine. */
-        val persian: String by lazy {
-            val loaded = listOf("regular", "medium", "semibold", "bold").mapNotNull { weight ->
+        const val REGULAR = "regular"
+        const val MEDIUM = "medium"
+        const val SEMIBOLD = "semibold"
+        /** Controls use a 6 px corner radius (arc 12), cards 8 px; Fluent 2 layer and control radii. */
+        const val CONTROL_ARC = 12.0
+
+        /** Bundled Vazirmatn weights, so both languages look the same on every Windows and Linux machine. */
+        val faces: Map<String, Font> by lazy {
+            listOf(REGULAR, MEDIUM, SEMIBOLD, "bold").mapNotNull { weight ->
                 runCatching {
                     DesktopStyle::class.java.getResourceAsStream("/font/vazirmatn_$weight.ttf")!!.use { stream ->
-                        Font.createFont(Font.TRUETYPE_FONT, stream).also {
+                        weight to Font.createFont(Font.TRUETYPE_FONT, stream).also {
                             GraphicsEnvironment.getLocalGraphicsEnvironment().registerFont(it)
                         }
                     }
                 }.getOrNull()
-            }
-            loaded.firstOrNull()?.family ?: sans
+            }.toMap()
+        }
+
+        val persian: String by lazy { faces[REGULAR]?.family ?: sans }
+
+        val textHints: Map<*, *> by lazy {
+            (java.awt.Toolkit.getDefaultToolkit().getDesktopProperty("awt.font.desktophints") as? Map<*, *>)
+                ?: mapOf(RenderingHints.KEY_TEXT_ANTIALIASING to RenderingHints.VALUE_TEXT_ANTIALIAS_ON)
         }
 
         const val LTR = "whitegame.ltr"

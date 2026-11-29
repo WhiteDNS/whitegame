@@ -103,6 +103,10 @@ internal class DesktopWindow(private val actions: DesktopActions) : JFrame("Whit
             rootPane.registerKeyboardAction({ goBack() }, KeyStroke.getKeyStroke(key), JComponent.WHEN_IN_FOCUSED_WINDOW)
         }
         contentPane = view.shell
+        addWindowListener(object : WindowAdapter() {
+            // Start with focus on the window itself, so no control shows a ring until Tab is pressed.
+            override fun windowOpened(e: WindowEvent) { view.shell.requestFocusInWindow() }
+        })
         clock.start()
         refresh()
     }
@@ -125,7 +129,7 @@ internal class DesktopWindow(private val actions: DesktopActions) : JFrame("Whit
 
     private fun refresh(scrollPosition: Int? = null) {
         val body = visibleState()
-        val headerKey = listOf(page, navigation.canGoBack, state.engineSummary.takeIf { page == DesktopPage.CONNECT })
+        val headerKey = listOf(page, navigation.canGoBack)
         val tabs = page to networkTab
         val paletteChanged = view.style.dark != state.dark || view.style.rtl != Tr.isRtl
         val replaceBody = paletteChanged || bodyState != body
@@ -152,9 +156,11 @@ internal class DesktopWindow(private val actions: DesktopActions) : JFrame("Whit
                 val sections = DesktopNetworkTab.entries.map { section ->
                     style.tab(section.label, networkTab == section) { navigate(DesktopPage.NETWORK, section) }
                 }
-                view.networkTabs.replace(style.box(style.grid(*sections.toTypedArray(), gap = DesktopSpace.xs).apply {
+                // A segmented control sized to its labels, not a bar across the whole window.
+                val track = style.box(style.grid(*sections.toTypedArray(), gap = DesktopSpace.xs).apply {
                     border = EmptyBorder(DesktopSpace.xs, DesktopSpace.xs, DesktopSpace.xs, DesktopSpace.xs)
-                }, glass = true, padded = false))
+                }, padded = false)
+                view.networkTabs.replace(capped(track, 140 * sections.size, style.rtl))
             }
             tabState = tabs
         }
@@ -162,7 +168,7 @@ internal class DesktopWindow(private val actions: DesktopActions) : JFrame("Whit
             uptimeLabel = null
             sessionView = null
             val pages = DesktopPages(style, state, drafts, actions::dispatch, this)
-            view.content.replace(when (page) {
+            view.content.replace(capped(when (page) {
                 DesktopPage.CONNECT -> pages.connect(
                     openTunnels = { navigate(DesktopPage.TUNNELS) },
                     observeUptime = { uptimeLabel = it },
@@ -171,7 +177,7 @@ internal class DesktopWindow(private val actions: DesktopActions) : JFrame("Whit
                 DesktopPage.TUNNELS -> pages.tunnels()
                 DesktopPage.NETWORK -> pages.network(networkTab)
                 DesktopPage.SETTINGS -> pages.settings()
-            }, BorderLayout.NORTH)
+            }, MAX_CONTENT_WIDTH, style.rtl), BorderLayout.NORTH)
             bodyState = body
         } else {
             sessionView?.invoke(state)
@@ -214,8 +220,8 @@ internal class DesktopWindow(private val actions: DesktopActions) : JFrame("Whit
             DesktopPage.NETWORK -> "Network" to "Measure the path your games actually take"
             DesktopPage.SETTINGS -> "Settings" to "Connection behaviour, engines and the event log"
         }
-        val text = style.column(style.label(title, style.brand), style.label(subtitle, style.small, style.trace2), gap = DesktopSpace.xs)
-        val theme = style.button(if (state.dark) "Light mode" else "Dark mode") {
+        val text = style.column(style.label(title, style.brand), style.label(subtitle, style.small, style.trace2), gap = 2)
+        val theme = style.button(if (state.dark) "Light mode" else "Dark mode", compact = true) {
             actions.dispatch(DesktopAction.Theme(!state.dark))
         }.apply {
             val action = tr(if (state.dark) "Switch to light mode" else "Switch to dark mode")
@@ -224,20 +230,21 @@ internal class DesktopWindow(private val actions: DesktopActions) : JFrame("Whit
         }
         val nextLanguage = if (Tr.language == Language.PERSIAN) Language.ENGLISH else Language.PERSIAN
         // Named in its own language, so someone who cannot read the current one still finds it.
-        val language = style.button(nextLanguage.nativeName) {
+        val language = style.button(nextLanguage.nativeName, compact = true) {
             actions.dispatch(DesktopAction.SetLanguage(nextLanguage))
         }.apply {
             toolTipText = if (nextLanguage == Language.PERSIAN) "تغییر زبان به فارسی" else "Switch to English"
             accessibleContext.accessibleName = toolTipText
         }
+        // The page subtitle already names the engines, so the toolbar keeps only its actions.
         val switches = style.split(language, theme, gap = DesktopSpace.sm)
-        val engines = if (page != DesktopPage.CONNECT || state.engineSummary.isBlank()) switches
-        else style.split(style.label(state.engineSummary, style.monoSmall, style.trace2), switches)
-        val controls = if (!navigation.canGoBack) engines else style.split(
-            style.button("Back", action = ::goBack).apply { toolTipText = "Go back (Alt+Left or Esc)" },
-            engines
+        val controls = if (!navigation.canGoBack) switches else style.split(
+            style.button("Back", compact = true, action = ::goBack).apply { toolTipText = "Go back (Alt+Left or Esc)" },
+            switches, gap = DesktopSpace.sm
         )
-        return style.split(text, controls)
+        // Toolbar buttons sit on the title's top line instead of stretching to the header's height.
+        val toolbar = javax.swing.JPanel(BorderLayout()).apply { isOpaque = false; add(controls, BorderLayout.NORTH) }
+        return style.split(text, toolbar)
     }
 
     private fun navigate(destination: DesktopPage, tab: DesktopNetworkTab = networkTab) {
@@ -283,15 +290,15 @@ internal class DesktopWindow(private val actions: DesktopActions) : JFrame("Whit
     }
 
     private class WindowView(val style: DesktopStyle, onStop: () -> Unit) {
-        val header = slot().apply { border = EmptyBorder(DesktopSpace.edge, DesktopSpace.edge, DesktopSpace.sm, DesktopSpace.edge) }
-        val networkTabs = slot().apply { border = EmptyBorder(0, DesktopSpace.edge, DesktopSpace.sm, DesktopSpace.edge) }
+        val header = slot().apply { border = EmptyBorder(DesktopSpace.xl, DesktopSpace.xl, DesktopSpace.md, DesktopSpace.xl) }
+        val networkTabs = slot().apply { border = EmptyBorder(0, DesktopSpace.xl, DesktopSpace.md, DesktopSpace.xl) }
         val navigation = slot().apply {
-            border = if (style.rtl) EmptyBorder(DesktopSpace.edge, 0, DesktopSpace.edge, DesktopSpace.edge)
-            else EmptyBorder(DesktopSpace.edge, DesktopSpace.edge, DesktopSpace.edge, 0)
+            border = if (style.rtl) EmptyBorder(DesktopSpace.md, 0, DesktopSpace.md, DesktopSpace.md)
+            else EmptyBorder(DesktopSpace.md, DesktopSpace.md, DesktopSpace.md, 0)
         }
         val content = DesktopScrollContent().apply {
             isOpaque = false
-            border = EmptyBorder(DesktopSpace.sm, DesktopSpace.edge, DesktopSpace.xl, DesktopSpace.edge)
+            border = EmptyBorder(DesktopSpace.xs, DesktopSpace.xl, DesktopSpace.xl, DesktopSpace.xl)
         }
         val pane = style.scroll(content)
         private val message = style.paragraph("", rows = 2, foreground = style.trace)
@@ -307,6 +314,7 @@ internal class DesktopWindow(private val actions: DesktopActions) : JFrame("Whit
             override fun paintComponent(g: java.awt.Graphics) = style.paintBackdrop(g, width, height)
         }.apply {
             background = style.ink
+            isFocusable = true
             add(navigation, BorderLayout.LINE_START)
             add(slot().apply {
                 add(slot().apply {
@@ -345,6 +353,27 @@ internal class DesktopScrollContent : JPanel(BorderLayout()), Scrollable {
     override fun getScrollableBlockIncrement(visibleRect: Rectangle, orientation: Int, direction: Int) =
         if (orientation == SwingConstants.VERTICAL) (visibleRect.height - DesktopSpace.xl).coerceAtLeast(DesktopSpace.xl)
         else visibleRect.width
+}
+
+/** Readable line lengths on wide screens: pages stop growing at this width (Fluent content max). */
+private const val MAX_CONTENT_WIDTH = 1400
+
+/** Holds [content] at most [maxWidth] wide, against the reading start edge. */
+private fun capped(content: JComponent, maxWidth: Int, rtl: Boolean): JComponent = JPanel(object : java.awt.LayoutManager {
+    override fun addLayoutComponent(name: String?, comp: Component?) = Unit
+    override fun removeLayoutComponent(comp: Component?) = Unit
+    override fun preferredLayoutSize(parent: Container): Dimension {
+        val preferred = content.preferredSize
+        return Dimension(minOf(preferred.width, maxWidth), preferred.height)
+    }
+    override fun minimumLayoutSize(parent: Container): Dimension = Dimension(0, content.minimumSize.height)
+    override fun layoutContainer(parent: Container) {
+        val width = minOf(parent.width, maxWidth)
+        content.setBounds(if (rtl) parent.width - width else 0, 0, width, parent.height)
+    }
+}).apply {
+    isOpaque = false
+    add(content)
 }
 
 private fun JPanel.replace(value: JComponent, position: String = BorderLayout.CENTER) {
