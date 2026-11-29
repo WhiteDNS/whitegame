@@ -24,7 +24,6 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
@@ -123,7 +122,6 @@ fun ConnectScreen(
             .verticalScroll(rememberScrollState())
             .padding(horizontal = Space.edge)
     ) {
-        Spacer(Modifier.statusBarsPadding())
         VSpace(Space.sm)
         ScreenHeader(
             title = "White²",
@@ -228,8 +226,8 @@ fun ConnectScreen(
         VSpace(Space.sm)
         RowGroup {
             ToggleRow(
-                title = "Block traffic when the tunnel drops",
-                description = "Nothing leaves the device until the tunnel is back",
+                title = "Block traffic while connected",
+                description = "For full protection, also turn on Always-on VPN in Android settings",
                 checked = vm.killSwitch,
                 onCheckedChange = { vm.updateKillSwitch(it) }
             )
@@ -242,8 +240,7 @@ fun ConnectScreen(
             )
         }
 
-        VSpace(Space.xxl)
-        VSpace(Space.xxl)
+        VSpace(LocalNavClearance.current)
     }
 }
 
@@ -350,9 +347,9 @@ private fun StateDot(state: TunnelState) {
     val animate = LocalAnimationsEnabled.current
     val busy = state.isBusy
     val color = when (state) {
-        TunnelState.CONNECTED -> Trace
-        TunnelState.FAILED -> Trace3
-        else -> Trace2
+        TunnelState.CONNECTED -> com.whitegame.app.ui.theme.Accent
+        TunnelState.FAILED -> com.whitegame.app.ui.theme.Bad
+        else -> if (busy) com.whitegame.app.ui.theme.Warn else Trace2
     }
     if (busy && animate) {
         val a by rememberInfiniteTransition(label = "dot").animateFloat(

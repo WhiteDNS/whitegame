@@ -18,7 +18,6 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -91,7 +90,6 @@ fun NetworkScreen() {
 
     Column(Modifier.fillMaxSize()) {
         Column(Modifier.padding(horizontal = Space.edge)) {
-            Spacer(Modifier.statusBarsPadding())
             VSpace(Space.sm)
             ScreenHeader(
                 title = "Network",
@@ -132,7 +130,7 @@ private fun DnsSection(
     LazyColumn(
         Modifier.fillMaxSize().imePadding(),
         contentPadding = androidx.compose.foundation.layout.PaddingValues(
-            start = Space.edge, end = Space.edge, bottom = 120.dp
+            start = Space.edge, end = Space.edge, bottom = LocalNavClearance.current
         ),
         verticalArrangement = Arrangement.spacedBy(Space.sm)
     ) {
@@ -353,7 +351,7 @@ private fun ConfigsSection(vm: TestViewModel = hiltViewModel()) {
     LazyColumn(
         Modifier.fillMaxSize().imePadding(),
         contentPadding = androidx.compose.foundation.layout.PaddingValues(
-            start = Space.edge, end = Space.edge, bottom = 120.dp
+            start = Space.edge, end = Space.edge, bottom = LocalNavClearance.current
         ),
         verticalArrangement = Arrangement.spacedBy(Space.sm)
     ) {
@@ -581,7 +579,7 @@ private fun GamesSection(vm: GamesViewModel = hiltViewModel()) {
         Modifier.fillMaxSize(),
         state = listState,
         contentPadding = androidx.compose.foundation.layout.PaddingValues(
-            start = Space.edge, end = Space.edge, bottom = 120.dp
+            start = Space.edge, end = Space.edge, bottom = LocalNavClearance.current
         ),
         verticalArrangement = Arrangement.spacedBy(Space.sm)
     ) {

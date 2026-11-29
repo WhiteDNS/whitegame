@@ -28,7 +28,7 @@ internal fun CloudflareSpeedSection(vm: SpeedTestViewModel = hiltViewModel()) {
     val result = vm.result
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
-        contentPadding = PaddingValues(start = Space.edge, end = Space.edge, bottom = Space.xxl),
+        contentPadding = PaddingValues(start = Space.edge, end = Space.edge, bottom = LocalNavClearance.current),
         verticalArrangement = Arrangement.spacedBy(Space.sm)
     ) {
         item { SectionHeader("Cloudflare Speed Test") }

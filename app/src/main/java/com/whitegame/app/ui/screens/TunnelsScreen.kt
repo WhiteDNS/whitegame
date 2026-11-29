@@ -26,7 +26,6 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardOptions
@@ -150,7 +149,7 @@ fun TunnelsScreen(vm: ConnectionViewModel = hiltViewModel()) {
             vm.clearEditorMessages()
         }
         BackHandler(onBack = closeEditor)
-        Column(Modifier.fillMaxSize().statusBarsPadding()) {
+        Column(Modifier.fillMaxSize()) {
             SecondaryButton(
                 "Back to tunnels", onClick = closeEditor, height = 44.dp,
                 modifier = Modifier.padding(start = Space.edge, top = Space.sm).width(144.dp)
@@ -166,7 +165,6 @@ fun TunnelsScreen(vm: ConnectionViewModel = hiltViewModel()) {
             .verticalScroll(rememberScrollState())
             .padding(horizontal = Space.edge)
     ) {
-        Spacer(Modifier.statusBarsPadding())
         VSpace(Space.sm)
         ScreenHeader(
             title = "Tunnels",
@@ -353,8 +351,7 @@ fun TunnelsScreen(vm: ConnectionViewModel = hiltViewModel()) {
             )
         }
 
-        VSpace(Space.xxl)
-        VSpace(Space.xxl)
+        VSpace(LocalNavClearance.current)
     }
 
     exportTarget?.let { target ->
@@ -689,8 +686,7 @@ private fun TunnelEditor(
             )
         }
 
-        VSpace(Space.xxl)
-        VSpace(Space.xxl)
+        VSpace(LocalNavClearance.current)
     }
 }
 

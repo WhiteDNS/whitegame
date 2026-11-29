@@ -35,7 +35,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.CircularProgressIndicator
@@ -52,17 +51,26 @@ import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.scale
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.PathEffect
+import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.SolidColor
-import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import com.whitegame.app.ui.theme.Accent
+import com.whitegame.app.ui.theme.AccentBrush
+import com.whitegame.app.ui.theme.AccentSoft
+import com.whitegame.app.ui.theme.Bad
+import com.whitegame.app.ui.theme.BadSoft
 import com.whitegame.app.ui.theme.Bevel
+import com.whitegame.app.ui.theme.GlassBrush
+import com.whitegame.app.ui.theme.GlassEdge
 import com.whitegame.app.ui.theme.Ink
+import com.whitegame.app.ui.theme.OnAccent
+import com.whitegame.app.ui.theme.Warn
+import com.whitegame.app.ui.theme.WarnSoft
 import com.whitegame.app.ui.theme.Inset
 import com.whitegame.app.ui.theme.Line
 import com.whitegame.app.ui.theme.LocalAnimationsEnabled
@@ -107,6 +115,22 @@ fun SectionHeader(
 // ---------------------------------------------------------------- surfaces
 
 /**
+ * Liquid glass: translucent fill, light rim and a top highlight. Used only where a surface
+ * floats over other content (navigation, the status instrument, segmented headers).
+ * shortcut: no backdrop blur, so it works from API 23; add RenderEffect blur on API 31+ if wanted.
+ * Without blur, text scrolling underneath would show through and clash, so [overText] backs the
+ * glass sheen with a solid panel.
+ */
+fun Modifier.glass(shape: Shape, overText: Boolean = false): Modifier = this
+    .clip(shape)
+    .then(if (overText) Modifier.background(Panel) else Modifier)
+    .background(GlassBrush)
+    .border(1.dp, GlassEdge, shape)
+    .drawBehind {
+        drawLine(Bevel, Offset(size.height / 2f, 0.75f), Offset(size.width - size.height / 2f, 0.75f), 1.5f)
+    }
+
+/**
  * A control surface: rounded, filled, meant to be pressed or to hold pressable things.
  * Depth comes from a bevelled top edge rather than a shadow.
  */
@@ -143,34 +167,16 @@ fun Panel(
     )
 }
 
-/**
- * An instrument surface: square, corner-bracketed, it reads out rather than being pressed.
- * The brackets are the app's one piece of HUD vernacular and appear nowhere else.
- */
+/** The instrument: the glass status card that floats over the screen's glow and reads out. */
 @Composable
 fun Instrument(
     modifier: Modifier = Modifier,
     padding: Dp = Space.lg,
-    bracketColor: Color = Trace3,
     content: @Composable ColumnScope.() -> Unit
 ) {
     Column(
         modifier
-            .clip(Shapes.instrument)
-            .background(Panel)
-            .drawBehind {
-                val arm = 13.dp.toPx()
-                val w = 1.5f
-                val inset = 6.dp.toPx()
-                fun corner(x: Float, y: Float, dx: Float, dy: Float) {
-                    drawLine(bracketColor, Offset(x, y), Offset(x + dx * arm, y), w)
-                    drawLine(bracketColor, Offset(x, y), Offset(x, y + dy * arm), w)
-                }
-                corner(inset, inset, 1f, 1f)
-                corner(size.width - inset, inset, -1f, 1f)
-                corner(inset, size.height - inset, 1f, -1f)
-                corner(size.width - inset, size.height - inset, -1f, -1f)
-            }
+            .glass(Shapes.instrument)
             .padding(padding),
         content = content
     )
@@ -244,7 +250,7 @@ private fun pressScale(interaction: MutableInteractionSource): Float {
     return scale
 }
 
-/** Filled action. White fill reads as "this is the thing to do". */
+/** Filled action. The emerald fill reads as "this is the thing to do". */
 @Composable
 fun PrimaryButton(
     text: String,
@@ -263,7 +269,7 @@ fun PrimaryButton(
             .height(height)
             .scale(pressScale(interaction))
             .clip(Shapes.control)
-            .background(if (active) Trace else Inset)
+            .then(if (active) Modifier.background(AccentBrush) else Modifier.background(Inset))
             .clickable(
                 interactionSource = interaction, indication = null,
                 enabled = active, role = Role.Button, onClick = onClick
@@ -271,14 +277,14 @@ fun PrimaryButton(
         contentAlignment = Alignment.Center
     ) {
         if (loading) {
-            CircularProgressIndicator(Modifier.size(20.dp), color = Ink, strokeWidth = 2.dp)
+            CircularProgressIndicator(Modifier.size(20.dp), color = Trace2, strokeWidth = 2.dp)
         } else {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 if (icon != null) {
-                    Icon(icon, null, Modifier.size(18.dp), tint = if (enabled) Ink else Trace3)
+                    Icon(icon, null, Modifier.size(18.dp), tint = if (enabled) OnAccent else Trace3)
                     Spacer(Modifier.width(Space.sm))
                 }
-                Text(text, color = if (enabled) Ink else Trace3, style = Type.button)
+                Text(text, color = if (enabled) OnAccent else Trace3, style = Type.button)
             }
         }
     }
@@ -305,7 +311,7 @@ fun SecondaryButton(
             .height(height)
             .scale(pressScale(interaction))
             .clip(Shapes.control)
-            .background(if (pressed) Inset else Color.Transparent)
+            .then(if (pressed) Modifier.background(Inset) else Modifier.background(GlassBrush))
             .border(1.dp, border, Shapes.control)
             .clickable(
                 interactionSource = interaction, indication = null,
@@ -360,9 +366,9 @@ fun Chip(
     onClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val bg by animateColorAsState(if (selected) Trace else Color.Transparent, tween(140), label = "chipBg")
-    val fg by animateColorAsState(if (selected) Ink else Trace2, tween(140), label = "chipFg")
-    val border by animateColorAsState(if (selected) Trace else Line, tween(140), label = "chipBorder")
+    val bg by animateColorAsState(if (selected) AccentSoft else Color.Transparent, tween(140), label = "chipBg")
+    val fg by animateColorAsState(if (selected) Accent else Trace2, tween(140), label = "chipFg")
+    val border by animateColorAsState(if (selected) Accent else Line, tween(140), label = "chipBorder")
     Box(
         modifier
             .defaultMinSize(minHeight = 36.dp)
@@ -376,7 +382,7 @@ fun Chip(
     }
 }
 
-/** Segmented control — one row, hairline-bounded, active segment filled. */
+/** Segmented control — a glass track with the active segment filled emerald. */
 @Composable
 fun Segmented(
     options: List<String>,
@@ -387,21 +393,19 @@ fun Segmented(
     Row(
         modifier
             .fillMaxWidth()
-            .clip(Shapes.chip)
-            .border(1.dp, Line, Shapes.chip)
-            .padding(3.dp),
-        horizontalArrangement = Arrangement.spacedBy(3.dp)
+            .glass(Shapes.chip)
+            .padding(4.dp),
+        horizontalArrangement = Arrangement.spacedBy(4.dp)
     ) {
         options.forEachIndexed { i, label ->
             val selected = i == selectedIndex
-            val bg by animateColorAsState(if (selected) Trace else Color.Transparent, tween(150), label = "segBg")
-            val fg by animateColorAsState(if (selected) Ink else Trace2, tween(150), label = "segFg")
+            val fg by animateColorAsState(if (selected) OnAccent else Trace2, tween(150), label = "segFg")
             Box(
                 Modifier
                     .weight(1f)
                     .height(38.dp)
-                    .clip(RoundedCornerShape(6.dp))
-                    .background(bg)
+                    .clip(CircleShape)
+                    .then(if (selected) Modifier.background(AccentBrush) else Modifier)
                     .clickable(role = Role.Tab) { onSelect(i) },
                 contentAlignment = Alignment.Center
             ) {
@@ -415,7 +419,7 @@ fun Segmented(
     }
 }
 
-/** Monochrome switch. The knob position carries the state; the label always says it too. */
+/** Switch. The knob position carries the state; the label always says it too. */
 @Composable
 fun Toggle(
     checked: Boolean,
@@ -424,9 +428,9 @@ fun Toggle(
     enabled: Boolean = true
 ) {
     val trackBg by animateColorAsState(
-        if (!enabled) Inset else if (checked) Trace else Color.Transparent, tween(160), label = "swTrack"
+        if (!enabled) Inset else if (checked) Accent else Inset, tween(160), label = "swTrack"
     )
-    val border by animateColorAsState(if (checked && enabled) Trace else Line, tween(160), label = "swBorder")
+    val border by animateColorAsState(if (checked && enabled) Accent else Line, tween(160), label = "swBorder")
     val knobX by animateFloatAsState(if (checked) 1f else 0f, spring(dampingRatio = 0.72f, stiffness = 700f), label = "swKnob")
     Box(
         modifier
@@ -449,7 +453,7 @@ fun Toggle(
                 .offset(x = 4.dp + 20.dp * knobX)
                 .size(18.dp)
                 .clip(CircleShape)
-                .background(if (checked) Ink else Trace2)
+                .background(if (checked) OnAccent else Trace2)
         )
     }
 }
@@ -507,7 +511,7 @@ fun Field(
                 .fillMaxWidth()
                 .clip(Shapes.inset)
                 .background(Inset)
-                .border(1.dp, if (error != null) Trace2 else Line, Shapes.inset)
+                .border(1.dp, if (error != null) Bad else Line, Shapes.inset)
                 .padding(horizontal = 14.dp, vertical = 12.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
@@ -537,9 +541,9 @@ fun Field(
         }
         AnimatedVisibility(error != null, enter = fadeIn() + expandVertically(), exit = fadeOut() + shrinkVertically()) {
             Row(Modifier.padding(top = 6.dp), verticalAlignment = Alignment.CenterVertically) {
-                Box(Modifier.size(4.dp).clip(CircleShape).background(Trace))
+                Box(Modifier.size(4.dp).clip(CircleShape).background(Bad))
                 Spacer(Modifier.width(6.dp))
-                Text(error.orEmpty(), color = Trace, style = Type.small)
+                Text(error.orEmpty(), color = Bad, style = Type.small)
             }
         }
     }
@@ -547,41 +551,23 @@ fun Field(
 
 // ---------------------------------------------------------------- status
 
-/** Fill weight encodes quality; the text beside it always says the same thing in words. */
+/** Colour encodes quality; the text inside always says the same thing in words. */
 enum class Quality { Good, Caution, Bad, Unknown }
 
 @Composable
 fun StatusPill(text: String, quality: Quality, modifier: Modifier = Modifier) {
-    val dashed = quality == Quality.Caution
-    val bg = when (quality) {
-        Quality.Good -> Trace
-        Quality.Caution -> Trace.copy(alpha = 0.55f)
-        else -> Color.Transparent
-    }
-    val fg = when (quality) {
-        Quality.Good, Quality.Caution -> Ink
-        Quality.Bad -> Trace2
-        Quality.Unknown -> Trace3
+    val (bg, fg) = when (quality) {
+        Quality.Good -> AccentSoft to Accent
+        Quality.Caution -> WarnSoft to Warn
+        Quality.Bad -> BadSoft to Bad
+        Quality.Unknown -> Color.Transparent to Trace3
     }
     Box(
         modifier
             .clip(Shapes.chip)
             .background(bg)
-            .then(
-                if (bg == Color.Transparent || dashed) Modifier.drawBehind {
-                    drawRoundRect(
-                        color = if (quality == Quality.Bad) Trace3 else Ink,
-                        style = Stroke(
-                            width = 1.dp.toPx(),
-                            pathEffect = if (dashed)
-                                PathEffect.dashPathEffect(floatArrayOf(4.dp.toPx(), 3.dp.toPx()))
-                            else null
-                        ),
-                        cornerRadius = androidx.compose.ui.geometry.CornerRadius(8.dp.toPx())
-                    )
-                } else Modifier
-            )
-            .padding(horizontal = 9.dp, vertical = 4.dp)
+            .then(if (quality == Quality.Unknown) Modifier.border(1.dp, Line, Shapes.chip) else Modifier)
+            .padding(horizontal = 10.dp, vertical = 4.dp)
     ) {
         Text(text, color = fg, style = Type.legend)
     }
@@ -644,7 +630,7 @@ fun ProgressStrip(active: Boolean, label: String, modifier: Modifier = Modifier)
         Row(
             Modifier
                 .fillMaxWidth()
-                .clip(Shapes.chip)
+                .clip(Shapes.inset)
                 .background(Inset)
                 .padding(horizontal = 14.dp, vertical = 11.dp),
             verticalAlignment = Alignment.CenterVertically
@@ -694,9 +680,9 @@ fun Notice(text: String, modifier: Modifier = Modifier, emphasis: Boolean = fals
     Row(
         modifier
             .fillMaxWidth()
-            .clip(Shapes.chip)
+            .clip(Shapes.inset)
             .background(if (emphasis) Inset else Color.Transparent)
-            .then(if (emphasis) Modifier.border(1.dp, Line, Shapes.chip) else Modifier)
+            .then(if (emphasis) Modifier.border(1.dp, Line, Shapes.inset) else Modifier)
             .padding(horizontal = if (emphasis) 12.dp else 0.dp, vertical = if (emphasis) 10.dp else 2.dp)
     ) {
         Text(text, color = if (emphasis) Trace else Trace3, style = Type.small)

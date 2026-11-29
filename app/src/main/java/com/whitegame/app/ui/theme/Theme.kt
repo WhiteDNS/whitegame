@@ -16,6 +16,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.remember
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.TextStyle
@@ -25,28 +26,41 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 
 /**
- * One luminance ramp, no hue anywhere — run dark-on-light or light-on-dark.
+ * WhiteVPN palette: green-tinted neutrals with one emerald accent and amber/red for status.
  *
- * State is carried by fill weight (solid / dimmed+dashed / outline) and always paired with a
- * text label, so meaning never rests on the fill alone.
+ * Status colours always sit next to a text label, and good/caution/bad also differ in
+ * lightness, so meaning never rests on hue alone.
  */
 private class Palette(
     val ink: Color, val panel: Color, val inset: Color, val line: Color, val lineSoft: Color,
-    val trace: Color, val trace2: Color, val trace3: Color, val bevel: Color
+    val trace: Color, val trace2: Color, val trace3: Color, val bevel: Color,
+    val accent: Color, val accentEnd: Color, val onAccent: Color, val accentSoft: Color,
+    val warn: Color, val warnSoft: Color, val bad: Color, val badSoft: Color,
+    val glassTop: Color, val glassBottom: Color, val glassEdge: Color, val glow: Color
 )
 
 private val DarkPalette = Palette(
-    ink = Color(0xFF000000), panel = Color(0xFF0B0B0C), inset = Color(0xFF141416),
-    line = Color(0xFF232327), lineSoft = Color(0xFF1A1A1D),
-    trace = Color(0xFFFFFFFF), trace2 = Color(0xFFA8A8AE), trace3 = Color(0xFF5E5E66),
-    bevel = Color(0x0FFFFFFF)
+    ink = Color(0xFF050E09), panel = Color(0xFF0F1B16), inset = Color(0xFF15231D),
+    line = Color(0xFF273730), lineSoft = Color(0xFF1B2A23),
+    trace = Color(0xFFE4EEE9), trace2 = Color(0xFF9BA8A2), trace3 = Color(0xFF7E8C86),
+    bevel = Color(0x38FFFFFF),
+    accent = Color(0xFF3FBE90), accentEnd = Color(0xFF71CDA7), onAccent = Color(0xFF02130C),
+    accentSoft = Color(0xFF09251A),
+    warn = Color(0xFFE8AA4E), warnSoft = Color(0xFF3F2903), bad = Color(0xFFF07F77), badSoft = Color(0xFF442321),
+    glassTop = Color(0x29E4EEE9), glassBottom = Color(0x0AE4EEE9), glassEdge = Color(0x2EE4EEE9),
+    glow = Color(0x473FBE90)
 )
 
 private val LightPalette = Palette(
-    ink = Color(0xFFF4F4F2), panel = Color(0xFFFFFFFF), inset = Color(0xFFEBEBEE),
-    line = Color(0xFFD4D4D9), lineSoft = Color(0xFFE3E3E7),
-    trace = Color(0xFF0B0B0C), trace2 = Color(0xFF45454B), trace3 = Color(0xFF6E6E76),
-    bevel = Color(0xB3FFFFFF)
+    ink = Color(0xFFF1F9F5), panel = Color(0xFFF8FDFB), inset = Color(0xFFECF6F1),
+    line = Color(0xFFB9C8C1), lineSoft = Color(0xFFD3E2DB),
+    trace = Color(0xFF0A1410), trace2 = Color(0xFF495650), trace3 = Color(0xFF5C6964),
+    bevel = Color(0xFFFFFFFF),
+    accent = Color(0xFF007E50), accentEnd = Color(0xFF4BAE87), onAccent = Color(0xFFF4FAF7),
+    accentSoft = Color(0xFFD6EFE3),
+    warn = Color(0xFF7A5200), warnSoft = Color(0xFFFCE4C4), bad = Color(0xFFA92F2F), badSoft = Color(0xFFFFDEDB),
+    glassTop = Color(0xDBFFFFFF), glassBottom = Color(0x8CFFFFFF), glassEdge = Color(0xF2FFFFFF),
+    glow = Color(0x384BAE87)
 )
 
 /** Day / night choice. Unset follows the system; a tap on the header toggle pins it. */
@@ -87,6 +101,25 @@ val Trace3: Color get() = palette.trace3
 /** 1px top highlight that reads as a bevelled panel edge. Replaces drop shadows. */
 val Bevel: Color get() = palette.bevel
 
+val Accent: Color get() = palette.accent
+val AccentEnd: Color get() = palette.accentEnd
+val OnAccent: Color get() = palette.onAccent
+val AccentSoft: Color get() = palette.accentSoft
+val Warn: Color get() = palette.warn
+val WarnSoft: Color get() = palette.warnSoft
+val Bad: Color get() = palette.bad
+val BadSoft: Color get() = palette.badSoft
+
+/** Emerald fill for the one primary action and the selected item. */
+val AccentBrush: Brush get() = Brush.linearGradient(listOf(Accent, AccentEnd))
+
+/** Glass: a translucent fill brightest at the top, a light rim and a top highlight. */
+val GlassBrush: Brush get() = Brush.verticalGradient(listOf(palette.glassTop, palette.glassBottom))
+val GlassEdge: Color get() = palette.glassEdge
+
+/** Light the glass refracts: a soft emerald glow behind the top of every screen. */
+val Glow: Color get() = palette.glow
+
 // Kept so older call sites keep compiling while screens are migrated.
 val BwBg get() = Ink
 val BwBlack get() = Ink
@@ -104,11 +137,11 @@ val BwStroke get() = Line
  * instruments read out (square, bracketed); controls get pressed (rounded, filled).
  */
 object Shapes {
-    val instrument = RoundedCornerShape(4.dp)
-    val panel = RoundedCornerShape(14.dp)
-    val control = RoundedCornerShape(14.dp)
-    val inset = RoundedCornerShape(10.dp)
-    val chip = RoundedCornerShape(8.dp)
+    val instrument = RoundedCornerShape(28.dp)
+    val panel = RoundedCornerShape(22.dp)
+    val control = RoundedCornerShape(50)
+    val inset = RoundedCornerShape(14.dp)
+    val chip = RoundedCornerShape(50)
 }
 
 /** 4dp rhythm used for every gap in the app. */
@@ -176,9 +209,9 @@ object Type {
 val LocalAnimationsEnabled: ProvidableCompositionLocal<Boolean> = compositionLocalOf { true }
 
 private fun scheme() = (if (ThemeMode.dark) darkColorScheme() else lightColorScheme()).copy(
-    primary = Trace,
-    onPrimary = Ink,
-    secondary = Trace2,
+    primary = Accent,
+    onPrimary = OnAccent,
+    secondary = Warn,
     onSecondary = Ink,
     background = Ink,
     onBackground = Trace,
@@ -187,7 +220,7 @@ private fun scheme() = (if (ThemeMode.dark) darkColorScheme() else lightColorSch
     surfaceVariant = Inset,
     onSurfaceVariant = Trace2,
     outline = Line,
-    error = Trace,
+    error = Bad,
     onError = Ink
 )
 

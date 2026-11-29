@@ -32,23 +32,40 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.foundation.layout.RowScope
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.statusBars
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import com.whitegame.app.ui.components.IconAction
-import com.whitegame.app.ui.components.Legend
+import com.whitegame.app.ui.components.glass
+import com.whitegame.app.ui.theme.AccentBrush
+import com.whitegame.app.ui.theme.Glow
 import com.whitegame.app.ui.theme.Ink
-import com.whitegame.app.ui.theme.Line
+import com.whitegame.app.ui.theme.OnAccent
 import com.whitegame.app.ui.theme.ThemeMode
 import com.whitegame.app.ui.theme.Trace
+import com.whitegame.app.ui.theme.Trace2
 import com.whitegame.app.ui.theme.Trace3
 
 private enum class Destination(val label: String, val icon: ImageVector) {
@@ -63,11 +80,19 @@ fun Root() {
     var destination by rememberSaveable { mutableStateOf(Destination.Connect.name) }
     val current = runCatching { Destination.valueOf(destination) }.getOrDefault(Destination.Connect)
 
+    // Only the status bar is inset here (screens must not add it again); the nav handles its own.
     Scaffold(
-        containerColor = Ink,
+        modifier = Modifier.background(Ink).drawBehind {
+            drawRect(Brush.radialGradient(listOf(Glow, Color.Transparent),
+                center = Offset(size.width / 2f, size.height * 0.12f), radius = size.width * 0.9f))
+        },
+        containerColor = Color.Transparent,
+        contentWindowInsets = WindowInsets.statusBars,
         bottomBar = { NavBar(current) { destination = it.name } }
     ) { padding ->
-        Box(Modifier.fillMaxSize().padding(padding)) {
+        // Content runs under the glass nav; scroll containers end with this much space instead.
+        CompositionLocalProvider(LocalNavClearance provides padding.calculateBottomPadding() + 16.dp) {
+        Box(Modifier.fillMaxSize().padding(top = padding.calculateTopPadding())) {
             AnimatedContent(
                 targetState = current,
                 transitionSpec = {
@@ -86,56 +111,58 @@ fun Root() {
                 }
             }
         }
+        }
     }
 }
 
-/**
- * Channel selector, not a pill bar: the active destination is marked by a rule above it, the
- * way a hardware input selector lights the chosen channel.
- */
+/** Bottom space a scrolling screen needs so its last item clears the floating nav. */
+val LocalNavClearance = compositionLocalOf { 120.dp }
+
+/** Floating glass pill; the active destination is filled emerald. */
 @Composable
 private fun NavBar(current: Destination, onSelect: (Destination) -> Unit) {
-    Column(Modifier.fillMaxWidth().background(Ink)) {
-        Box(Modifier.fillMaxWidth().height(1.dp).background(Line))
-        Row(
-            Modifier
-                .fillMaxWidth()
-                .navigationBarsPadding()
-                .padding(top = 4.dp, bottom = 4.dp),
-            horizontalArrangement = Arrangement.SpaceEvenly
-        ) {
-            Destination.values().forEach { d ->
-                NavItem(d, d == current) { onSelect(d) }
-            }
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .navigationBarsPadding()
+            .padding(start = 16.dp, end = 16.dp, top = 6.dp, bottom = 12.dp)
+            .height(64.dp)
+            .glass(CircleShape, overText = true)
+            .padding(5.dp),
+        horizontalArrangement = Arrangement.spacedBy(4.dp)
+    ) {
+        Destination.values().forEach { d ->
+            NavItem(d, d == current) { onSelect(d) }
         }
     }
 }
 
 @Composable
-private fun NavItem(destination: Destination, selected: Boolean, onClick: () -> Unit) {
-    val tint = if (selected) Trace else Trace3
+private fun RowScope.NavItem(destination: Destination, selected: Boolean, onClick: () -> Unit) {
+    val tint = if (selected) OnAccent else Trace2
     Column(
         Modifier
-            .width(76.dp)
+            .weight(1f)
+            .fillMaxHeight()
+            .clip(CircleShape)
+            .then(if (selected) Modifier.background(AccentBrush) else Modifier)
             .clickable(
                 interactionSource = remember { MutableInteractionSource() },
                 indication = null,
                 role = Role.Tab,
                 onClick = onClick
-            )
-            .padding(vertical = 8.dp),
-        horizontalAlignment = Alignment.CenterHorizontally
+            ),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.Center
     ) {
-        Box(
-            Modifier
-                .width(24.dp)
-                .height(2.dp)
-                .background(if (selected) Trace else androidx.compose.ui.graphics.Color.Transparent)
+        Icon(destination.icon, null, Modifier.size(20.dp), tint = tint)
+        Spacer(Modifier.height(2.dp))
+        Text(
+            destination.label, color = tint, maxLines = 1,
+            style = com.whitegame.app.ui.theme.Type.small.copy(
+                fontSize = 11.sp, fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium
+            )
         )
-        Spacer(Modifier.height(9.dp))
-        Icon(destination.icon, null, Modifier.size(21.dp), tint = tint)
-        Spacer(Modifier.height(5.dp))
-        Legend(destination.label, color = tint)
     }
 }
 

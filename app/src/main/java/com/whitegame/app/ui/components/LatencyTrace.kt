@@ -25,9 +25,9 @@ import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import com.whitegame.app.ui.theme.Accent
 import com.whitegame.app.ui.theme.Line
 import com.whitegame.app.ui.theme.LocalAnimationsEnabled
-import com.whitegame.app.ui.theme.Trace
 import com.whitegame.app.ui.theme.Trace3
 
 /** Rolling window of latency samples, so the trace survives recomposition. */
@@ -120,13 +120,13 @@ private fun DrawScope.drawSweep(progress: Float) {
     val w = size.width * 0.22f
     drawRect(
         brush = Brush.horizontalGradient(
-            listOf(Color.Transparent, Trace.copy(alpha = 0.18f), Color.Transparent),
+            listOf(Color.Transparent, Accent.copy(alpha = 0.22f), Color.Transparent),
             startX = x - w, endX = x + w
         ),
         topLeft = Offset(x - w, 0f),
         size = Size(w * 2, size.height)
     )
-    drawLine(Trace.copy(alpha = 0.7f), Offset(x, 0f), Offset(x, size.height), 1.5f)
+    drawLine(Accent.copy(alpha = 0.7f), Offset(x, 0f), Offset(x, size.height), 1.5f)
 }
 
 /**
@@ -179,17 +179,16 @@ private fun DrawScope.drawSignal(values: List<Long?>) {
 
     drawPath(
         fill,
-        Brush.verticalGradient(listOf(Trace.copy(alpha = 0.16f), Color.Transparent))
+        Brush.verticalGradient(listOf(Accent.copy(alpha = 0.30f), Color.Transparent))
     )
     drawPath(
-        line, Trace,
+        line, Accent,
         style = Stroke(width = 2.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round)
     )
 
     // Instrument cursor on the newest sample.
     if (started) {
-        drawLine(Trace.copy(alpha = 0.25f), Offset(lastX, 0f), Offset(lastX, size.height), 1f)
-        val r = 3.dp.toPx()
-        drawRect(Trace, topLeft = Offset(lastX - r, lastY - r), size = Size(r * 2, r * 2))
+        drawLine(Accent.copy(alpha = 0.3f), Offset(lastX, 0f), Offset(lastX, size.height), 1f)
+        drawCircle(Accent, 3.5.dp.toPx(), Offset(lastX, lastY))
     }
 }

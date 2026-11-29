@@ -21,7 +21,6 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -80,7 +79,6 @@ fun DeviceScreen() {
 
     Column(Modifier.fillMaxSize()) {
         Column(Modifier.padding(horizontal = Space.edge)) {
-            Spacer(Modifier.statusBarsPadding())
             VSpace(Space.sm)
             ScreenHeader(
                 title = "Device",
@@ -110,7 +108,7 @@ private fun ReportSection(vm: ConnectionViewModel = hiltViewModel()) {
 
     LazyColumn(
         Modifier.fillMaxSize(),
-        contentPadding = PaddingValues(start = Space.edge, end = Space.edge, bottom = 120.dp),
+        contentPadding = PaddingValues(start = Space.edge, end = Space.edge, bottom = LocalNavClearance.current),
         verticalArrangement = Arrangement.spacedBy(Space.sm)
     ) {
         item {
@@ -232,7 +230,7 @@ private fun HistorySection(
 
     LazyColumn(
         Modifier.fillMaxSize(),
-        contentPadding = PaddingValues(start = Space.edge, end = Space.edge, bottom = 120.dp),
+        contentPadding = PaddingValues(start = Space.edge, end = Space.edge, bottom = LocalNavClearance.current),
         verticalArrangement = Arrangement.spacedBy(Space.sm)
     ) {
         item { Segmented(listOf("DNS scans", "Config scans"), tab, onSelect = { tab = it }) }
