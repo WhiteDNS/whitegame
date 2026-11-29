@@ -20,6 +20,7 @@ import org.amnezia.awg.GoBackend
 import javax.inject.Inject
 import javax.inject.Singleton
 import com.whitegame.app.i18n.tr
+import com.whitegame.app.log.EventLog
 
 /**
  * Owns the tunnel state machine: start/stop requests, connect timeout, auto-reconnect on a
@@ -64,6 +65,14 @@ class TunnelController @Inject constructor(
     private val _autoReconnect = MutableStateFlow(true)
     val autoReconnect: StateFlow<Boolean> = _autoReconnect.asStateFlow()
 
+    /** Switch to the next best saved tunnel the moment the current one times out or dies. */
+    private val _failover = MutableStateFlow(true)
+    val failover: StateFlow<Boolean> = _failover.asStateFlow()
+
+    /** Only games go through the tunnel, with faster failure detection and a tighter keepalive. */
+    private val _competitive = MutableStateFlow(false)
+    val competitive: StateFlow<Boolean> = _competitive.asStateFlow()
+
     /**
      * The DNS the user applied this session. It lives only as long as the app: closing the app
      * hands DNS back to Android, so it is deliberately not persisted.
@@ -80,6 +89,8 @@ class TunnelController @Inject constructor(
 
     private val prefs = context.getSharedPreferences("wg_tunnel_prefs", Context.MODE_PRIVATE)
     private var lastTunnelId: String? = null
+    /** Tunnels already tried since the user pressed Connect; failover never loops back to them. */
+    private val triedIds = mutableSetOf<String>()
     private var reconnectAttempts = 0
     private var userStopped = false
     private var watchdog: Job? = null
@@ -100,6 +111,8 @@ class TunnelController @Inject constructor(
     init {
         _killSwitch.value = prefs.getBoolean("kill_switch", false)
         _autoReconnect.value = prefs.getBoolean("auto_reconnect", true)
+        _failover.value = prefs.getBoolean("failover", true)
+        _competitive.value = prefs.getBoolean("competitive", false)
         XrayBridge.register(context)
 
         scope.launch {
@@ -126,6 +139,7 @@ class TunnelController @Inject constructor(
                             userStopped = true
                             restartJob?.cancel()
                         }
+                        EventLog.info(tr(ev.reason))
                         watchdog?.cancel()
                         stopPingLoop()
                         _state.value = TunnelState.DISCONNECTED
@@ -139,12 +153,10 @@ class TunnelController @Inject constructor(
                     is TunnelBus.Event.Failed -> {
                         watchdog?.cancel()
                         stopPingLoop()
-                        _state.value = TunnelState.FAILED
-                        _status.value = ev.message
-                        _error.value = ev.message
                         _activeTunnel.value = null
                         _connectedSince.value = null
                         _stats.value = TunnelStats()
+                        fail(ev.message)
                     }
 
                     is TunnelBus.Event.Stats -> onStats(ev.stats)
@@ -187,11 +199,12 @@ class TunnelController @Inject constructor(
                 _status.value = if (usingXray) "Reaching the server…" else "Handshaking…"
             }
 
-            !s.isPathDead(quietMs, DEAD_PATH_MS) -> {
+            !s.isPathDead(quietMs, Failover.deadPathMs(_competitive.value)) -> {
                 watchdog?.cancel()
                 if (_state.value != TunnelState.CONNECTED) {
                     reconnectAttempts = 0
                     startPingLoop()
+                    _activeTunnel.value?.let { EventLog.info(tr("Connected · %s", it.name)) }
                 }
                 _state.value = TunnelState.CONNECTED
                 _status.value = if (s.isHealthy) "Connected" else "Connected · idle"
@@ -200,7 +213,9 @@ class TunnelController @Inject constructor(
             else -> {
                 _status.value = tr("Path dead for %ss", quietMs / 1000)
                 val alreadyRetrying = _state.value == TunnelState.RECONNECTING
+                if (!alreadyRetrying && switchToNext(_status.value)) return
                 if (_autoReconnect.value && !userStopped && !alreadyRetrying) {
+                    EventLog.warn(_status.value)
                     _state.value = TunnelState.RECONNECTING
                     restartJob?.cancel()
                     restartJob = scope.launch { reconnect() }
@@ -218,11 +233,50 @@ class TunnelController @Inject constructor(
         pingJob?.cancel()
         pingJob = scope.launch {
             while (true) {
-                _latencyMs.value = if (usingXray) XrayBridge.latencyMs
+                val ms = if (usingXray) XrayBridge.latencyMs
                 else com.whitegame.app.network.NetworkProber.probeTcp("1.1.1.1", 443, 2, 1500).avgMs
+                _latencyMs.value = ms
+                // Remembered per tunnel so failover can pick the fastest one next time.
+                val id = _activeTunnel.value?.id
+                if (ms != null && id != null) prefs.edit().putLong(LATENCY_KEY + id, ms).apply()
                 delay(if (usingXray) 2000 else 4000)
             }
         }
+    }
+
+    private fun latencyOf(id: String): Long? =
+        prefs.getLong(LATENCY_KEY + id, -1L).takeIf { it >= 0 }
+
+    /**
+     * Instant replacement: on a timeout or dead path, start the next untried saved tunnel
+     * (fastest last measured first) right away. False when failover is off or none is left.
+     */
+    private fun switchToNext(reason: String): Boolean {
+        if (!_failover.value || userStopped) return false
+        val next = Failover.next(store.tunnels.value.map { it.id }, triedIds, ::latencyOf) ?: return false
+        val target = store.find(next) ?: return false
+        EventLog.warn(tr("%s · switching to %s", tr(reason), target.name))
+        _state.value = TunnelState.RECONNECTING
+        _status.value = tr("Switching to %s…", target.name)
+        restartJob?.cancel()
+        stopPingLoop()
+        restartJob = scope.launch {
+            delay(300)
+            if (!userStopped) {
+                store.select(next)
+                startConnection(next)
+            }
+        }
+        return true
+    }
+
+    /** A connection attempt failed: fail over when allowed, otherwise surface the error. */
+    private fun fail(message: String) {
+        if (switchToNext(message)) return
+        EventLog.error(tr(message))
+        _state.value = TunnelState.FAILED
+        _error.value = message
+        _status.value = message
     }
 
     private fun resetTrafficWindow() {
@@ -247,6 +301,26 @@ class TunnelController @Inject constructor(
         if (!v) restartJob?.cancel()
     }
 
+    fun setFailover(v: Boolean) {
+        _failover.value = v
+        prefs.edit().putBoolean("failover", v).apply()
+    }
+
+    fun setCompetitive(v: Boolean) {
+        _competitive.value = v
+        prefs.edit().putBoolean("competitive", v).apply()
+    }
+
+    /** Fastest resolvers from the last DNS test; DNS-only mode falls back to them on a timeout. */
+    fun rememberDnsRanking(fastest: List<String>) {
+        prefs.edit().putString("dns_fallbacks", fastest.take(3).joinToString(",")).apply()
+    }
+
+    private fun dnsFallbacks(primary: String): String =
+        prefs.getString("dns_fallbacks", "").orEmpty().split(",").map { it.trim() }
+            .filter { it.isNotEmpty() && it !in primary.split(",").map(String::trim) }
+            .joinToString(",")
+
     /**
      * Sets (or clears, with null/blank) the DNS choice. A live tunnel is rebuilt right away —
      * the DNS servers are baked into the TUN device at establish time. With no tunnel, DNS-only
@@ -264,6 +338,7 @@ class TunnelController @Inject constructor(
         _dnsProblem.value = ""
         if (value == _preferredDns.value) return null
         _preferredDns.value = value
+        EventLog.info(if (value == null) tr("Back to Android's default DNS") else tr("DNS set to %s", value))
         val id = _activeTunnel.value?.id ?: lastTunnelId
         if (id != null && _state.value.isLive) {
             _status.value = "Applying DNS…"
@@ -284,7 +359,7 @@ class TunnelController @Inject constructor(
         if (_state.value.isLive) return
         dnsJob?.cancel()
         runCatching {
-            val intent = WhiteGameVpnService.dnsStartIntent(context, dns)
+            val intent = WhiteGameVpnService.dnsStartIntent(context, dns, dnsFallbacks(dns))
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) context.startForegroundService(intent)
             else context.startService(intent)
         }.onFailure { _dnsProblem.value = tr("Cannot start DNS mode: %s", tr(it.message ?: it.javaClass.simpleName)) }
@@ -321,28 +396,24 @@ class TunnelController @Inject constructor(
         restartJob?.cancel()
         reconnectAttempts = 0
         userStopped = false
+        triedIds.clear()
         startConnection(tunnelId)
     }
 
     private fun startConnection(tunnelId: String) {
+        triedIds += tunnelId
         val tunnel = store.find(tunnelId)
         if (tunnel == null) {
-            _state.value = TunnelState.FAILED
-            _error.value = "That tunnel no longer exists"
-            _status.value = _error.value
+            fail("That tunnel no longer exists")
             return
         }
         if (!tunnel.isXray && !GoBackend.isAvailable) {
-            _state.value = TunnelState.FAILED
-            _error.value = tr("Tunnel engine unavailable: %s", GoBackend.loadError.ifBlank { tr("libwg-go.so missing for this ABI") })
-            _status.value = _error.value
+            fail(tr("Tunnel engine unavailable: %s", GoBackend.loadError.ifBlank { tr("libwg-go.so missing for this ABI") }))
             return
         }
         // Catch a bad saved config before spinning up a service that can only fail.
         tunnel.problem()?.let {
-            _state.value = TunnelState.FAILED
-            _error.value = tr("Config error: %s", tr(it))
-            _status.value = _error.value
+            fail(tr("Config error: %s", tr(it)))
             return
         }
 
@@ -371,26 +442,26 @@ class TunnelController @Inject constructor(
                 XrayBridge.connect(context, tunnel.id, tunnel.name, tunnel.parseXray(), dns)
             } else {
                 val intent = WhiteGameVpnService.connectIntent(
-                    context, tunnelId, _killSwitch.value, _preferredDns.value
+                    context, tunnelId, _killSwitch.value, _preferredDns.value, _competitive.value
                 )
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) context.startForegroundService(intent)
                 else context.startService(intent)
             }
         } catch (e: Exception) {
-            _state.value = TunnelState.FAILED
-            _error.value = tr("Cannot start VPN service: %s", tr(e.message ?: e.javaClass.simpleName))
-            _status.value = _error.value
+            fail(tr("Cannot start VPN service: %s", tr(e.message ?: e.javaClass.simpleName)))
             return
         }
 
         watchdog?.cancel()
         watchdog = scope.launch {
-            delay(if (tunnel.isXray) XRAY_CONNECT_TIMEOUT_MS else CONNECT_TIMEOUT_MS)
+            delay(Failover.connectTimeoutMs(_competitive.value, tunnel.isXray))
             if (_state.value == TunnelState.CONNECTING || _state.value == TunnelState.RECONNECTING) {
                 val why = (if (usingXray) XrayBridge.lastError else WhiteGameVpnService.lastError).ifBlank {
                     if (usingXray) "The server did not answer — check the link and your connection"
                     else "No handshake — check the server key, endpoint and your connection"
                 }
+                if (switchToNext(why)) return@launch
+                EventLog.error(tr(why))
                 _state.value = TunnelState.FAILED
                 _error.value = why
                 _status.value = why
@@ -445,13 +516,8 @@ class TunnelController @Inject constructor(
     }
 
     companion object {
-        private const val CONNECT_TIMEOUT_MS = 20_000L
-        /** First HTTPS round trip through a proxy can legitimately take a while on a slow path. */
-        private const val XRAY_CONNECT_TIMEOUT_MS = 30_000L
         private const val MAX_RECONNECTS = 3
-
-        /** No handshake *and* not a byte through the tunnel for this long means the path is gone. */
-        private const val DEAD_PATH_MS = 45_000L
+        private const val LATENCY_KEY = "latency:"
 
         /**
          * VpnService.Builder takes IP literals only, and resolving a hostname to check would

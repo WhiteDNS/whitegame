@@ -33,23 +33,14 @@ class DesktopStoreTest {
     }
 
     @Test
-    fun persistsProfilesSelectionPreferencesAndOptionalReportMetrics() {
+    fun persistsProfilesSelectionAndPreferences() {
         val directory = temporaryFolder.newFolder("whitegame").toPath()
         val first = desktopProfile(wireGuard, "Home", "home")
         val second = desktopProfile(xray, "Office", "office")
-        val reports = listOf(
-            DesktopReport("config-report", DesktopReportKind.CONFIGS, "Evening", listOf(
-                DesktopMeasurement("office", "Office", second.endpoint, "Xray", 31.4, null, null,
-                    18.25, null, "Download complete", "Measured"),
-                DesktopMeasurement("home", "Home", first.endpoint, "WireGuard", 0.0,
-                    lossPercent = 0.0, status = "Measured")
-            ))
-        )
 
         DesktopStore(directory).apply {
             saveProfiles(listOf(first, second), second.id)
             put("dark" to false, "preferredDns" to "1.1.1.1")
-            saveReports(reports)
         }
 
         val reopened = DesktopStore(directory)
@@ -57,7 +48,6 @@ class DesktopStoreTest {
         assertEquals(second.id, reopened.string("selectedId"))
         assertFalse(reopened.flag("dark", true))
         assertEquals("1.1.1.1", reopened.string("preferredDns"))
-        assertEquals(reports, reopened.reports)
 
         reopened.saveProfiles(emptyList(), null)
         reopened.put("preferredDns" to null)
@@ -65,7 +55,6 @@ class DesktopStoreTest {
         assertTrue(cleared.profiles.isEmpty())
         assertEquals("", cleared.string("selectedId"))
         assertEquals("", cleared.string("preferredDns"))
-        assertEquals(reports, cleared.reports)
     }
 
     private companion object {

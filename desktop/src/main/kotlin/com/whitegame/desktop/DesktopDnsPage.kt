@@ -190,10 +190,7 @@ internal fun desktopDnsPage(
         if (reports.isEmpty()) ui.label("No DNS tests yet", ui.small, ui.trace2) else
             ui.label(tr("%s tested · %s responded · %s no response", reports.size, responded, reports.size - responded), ui.small, ui.trace2),
         matches,
-        ui.scroll(list, height = list.fixedCellHeight * 6),
-        ui.button("Save report", enabled = idle && reports.isNotEmpty()) {
-            dispatch(DesktopAction.SaveReport(DesktopReportKind.DNS))
-        }
+        ui.scroll(list, height = list.fixedCellHeight * 6)
     )
     return ui.grid(controls, details, gap = DesktopSpace.lg)
 }

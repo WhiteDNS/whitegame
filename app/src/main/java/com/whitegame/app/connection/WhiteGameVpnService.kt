@@ -68,6 +68,7 @@ class WhiteGameVpnService : VpnService() {
                 val tunnelId = intent.getStringExtra(EXTRA_TUNNEL_ID).orEmpty()
                 val killSwitch = intent.getBooleanExtra(EXTRA_KILL_SWITCH, false)
                 val dnsOverride = intent.getStringExtra(EXTRA_DNS)
+                val competitive = intent.getBooleanExtra(EXTRA_COMPETITIVE, false)
                 val tunnel = store.find(tunnelId)
                 // Must go foreground before anything can fail: the system kills a service that
                 // was started as foreground and does not post its notification in time.
@@ -77,15 +78,16 @@ class WhiteGameVpnService : VpnService() {
                     return START_NOT_STICKY
                 }
                 connectJob?.cancel()
-                connectJob = scope.launch { bringUp(tunnel, killSwitch, dnsOverride) }
+                connectJob = scope.launch { bringUp(tunnel, killSwitch, dnsOverride, competitive) }
                 // Not sticky: a redelivered null intent carries no tunnel to bring back up.
                 return START_NOT_STICKY
             }
 
             ACTION_DNS_START -> {
                 val dns = intent.getStringExtra(EXTRA_DNS).orEmpty()
+                val fallbacks = intent.getStringExtra(EXTRA_DNS_FALLBACKS).orEmpty()
                 startForeground(NOTIF_ID, buildNotification("DNS " + dns, tr("Applied to every app")))
-                scope.launch { bringUpDns(dns) }
+                scope.launch { bringUpDns(dns, fallbacks) }
                 return START_NOT_STICKY
             }
 
@@ -106,9 +108,10 @@ class WhiteGameVpnService : VpnService() {
     }
 
     /** DNS-only VPN: see [DnsForwarder]. A running tunnel already applies the DNS itself. */
-    private suspend fun bringUpDns(dns: String) {
+    private suspend fun bringUpDns(dns: String, fallbacks: String) {
         if (handle != -1) return
-        val servers = dns.split(",").map { it.trim() }.filter { it.isNotEmpty() }
+        // The chosen DNS first, then the fastest ones from the last test as instant replacements.
+        val servers = (dns.split(",") + fallbacks.split(",")).map { it.trim() }.filter { it.isNotEmpty() }.distinct()
         if (servers.isEmpty()) return stopDns("No DNS server given")
         dnsForwarder?.stop()
         dnsForwarder = null
@@ -163,7 +166,7 @@ class WhiteGameVpnService : VpnService() {
         super.onTaskRemoved(rootIntent)
     }
 
-    private suspend fun bringUp(tunnel: SavedTunnel, killSwitch: Boolean, dnsOverride: String?) {
+    private suspend fun bringUp(tunnel: SavedTunnel, killSwitch: Boolean, dnsOverride: String?, competitive: Boolean) {
         lastError = ""
         if (!GoBackend.isAvailable) {
             fail(tr("Tunnel engine unavailable: %s", GoBackend.loadError.ifBlank { tr("libwg-go.so missing") }))
@@ -182,7 +185,13 @@ class WhiteGameVpnService : VpnService() {
         stopReservedRelays()
 
         val config = try {
-            tunnel.parse()
+            tunnel.parse().let { parsed ->
+                if (!competitive) parsed else parsed.copy(peers = parsed.peers.map { peer ->
+                    val current = peer.persistentKeepalive?.substringBefore('-')?.trim()?.toIntOrNull()
+                    if (current != null && current in 1..Failover.COMPETITIVE_KEEPALIVE) peer
+                    else peer.copy(persistentKeepalive = Failover.COMPETITIVE_KEEPALIVE.toString())
+                })
+            }
         } catch (e: ConfigException) {
             fail(tr("Config error: %s", tr(e.message ?: "invalid")))
             return
@@ -232,11 +241,18 @@ class WhiteGameVpnService : VpnService() {
         builder.setSession(tunnel.name)
 
         try {
-            for (pkg in config.iface.excludedApplications) {
-                runCatching { builder.addDisallowedApplication(pkg) }
-            }
-            for (pkg in config.iface.includedApplications) {
-                runCatching { builder.addAllowedApplication(pkg) }
+            val games = if (competitive) installedGames() else emptyList()
+            if (games.isNotEmpty()) {
+                // Competitive mode: only games (and WhiteGame's own probes) use the tunnel, so
+                // background downloads and syncs keep their normal path and leave the tunnel clear.
+                for (pkg in games + packageName) runCatching { builder.addAllowedApplication(pkg) }
+            } else {
+                for (pkg in config.iface.excludedApplications) {
+                    runCatching { builder.addDisallowedApplication(pkg) }
+                }
+                for (pkg in config.iface.includedApplications) {
+                    runCatching { builder.addAllowedApplication(pkg) }
+                }
             }
 
             for (addr in config.iface.addresses) {
@@ -315,6 +331,25 @@ class WhiteGameVpnService : VpnService() {
         TunnelBus.emit(TunnelBus.Event.Connected(tunnel.id, tunnel.name))
         updateNotification(tunnel.name, "Connected")
         startStatsJob(tunnel.name)
+    }
+
+    /**
+     * Games the Games tab detected, plus any installed app Android marks as a game. Empty means
+     * competitive mode falls back to the profile's own routing rather than tunnelling nothing.
+     */
+    private fun installedGames(): List<String> {
+        val detected = getSharedPreferences(GAME_PREFS, MODE_PRIVATE).getStringSet(GAME_PACKAGES, emptySet()).orEmpty()
+        val flagged = runCatching {
+            @Suppress("DEPRECATION")
+            packageManager.getInstalledApplications(0).filter { app ->
+                (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && app.category == android.content.pm.ApplicationInfo.CATEGORY_GAME) ||
+                    app.flags and android.content.pm.ApplicationInfo.FLAG_IS_GAME != 0
+            }.map { it.packageName }
+        }.getOrDefault(emptyList())
+        val installed = (detected + flagged).filter { pkg ->
+            runCatching { packageManager.getApplicationInfo(pkg, 0) }.isSuccess
+        }
+        return installed.distinct().filter { it != packageName }
     }
 
     /** Polls the engine for byte counters and handshake time; also drives the notification text. */
@@ -478,6 +513,11 @@ class WhiteGameVpnService : VpnService() {
         const val EXTRA_TUNNEL_ID = "tunnel_id"
         const val EXTRA_KILL_SWITCH = "kill_switch"
         const val EXTRA_DNS = "dns"
+        private const val EXTRA_DNS_FALLBACKS = "dns_fallbacks"
+        private const val EXTRA_COMPETITIVE = "competitive"
+        /** Where the Games tab records the game packages it found on this device. */
+        const val GAME_PREFS = "games"
+        const val GAME_PACKAGES = "detected_packages"
         private const val EXTRA_STOP_REQUESTED = "external_stop_requested"
         const val CHANNEL_ID = "whitegame_tunnel"
         const val NOTIF_ID = 42
@@ -496,18 +536,20 @@ class WhiteGameVpnService : VpnService() {
         @Volatile var systemDns: String? = null
             private set
 
-        fun dnsStartIntent(ctx: Context, dns: String): Intent =
+        fun dnsStartIntent(ctx: Context, dns: String, fallbacks: String = ""): Intent =
             Intent(ctx, WhiteGameVpnService::class.java).setAction(ACTION_DNS_START).putExtra(EXTRA_DNS, dns)
+                .putExtra(EXTRA_DNS_FALLBACKS, fallbacks)
 
         fun dnsStopIntent(ctx: Context): Intent =
             Intent(ctx, WhiteGameVpnService::class.java).setAction(ACTION_DNS_STOP)
 
-        fun connectIntent(ctx: Context, tunnelId: String, killSwitch: Boolean, dns: String?): Intent =
+        fun connectIntent(ctx: Context, tunnelId: String, killSwitch: Boolean, dns: String?, competitive: Boolean = false): Intent =
             Intent(ctx, WhiteGameVpnService::class.java).apply {
                 action = ACTION_CONNECT
                 putExtra(EXTRA_TUNNEL_ID, tunnelId)
                 putExtra(EXTRA_KILL_SWITCH, killSwitch)
                 putExtra(EXTRA_DNS, dns)
+                putExtra(EXTRA_COMPETITIVE, competitive)
             }
 
         fun disconnectIntent(ctx: Context): Intent =

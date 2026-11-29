@@ -484,7 +484,15 @@ internal class DesktopStyle(val dark: Boolean) {
             DesktopIcon.BOLT -> { move(13.0, 2.0); line(4.0, 14.0); line(11.0, 14.0); line(10.0, 22.0); line(19.0, 10.0); line(12.0, 10.0); path.closePath() }
             DesktopIcon.LAYERS -> { move(12.0, 3.0); line(21.0, 8.0); line(12.0, 13.0); line(3.0, 8.0); path.closePath(); move(3.0, 13.0); line(12.0, 18.0); line(21.0, 13.0) }
             DesktopIcon.TREND -> { move(3.0, 17.0); line(8.0, 11.0); line(12.0, 15.0); line(20.0, 6.0); move(14.0, 6.0); line(20.0, 6.0); line(20.0, 12.0) }
-            DesktopIcon.MONITOR -> { path.append(RoundRectangle2D.Double(x + 2.25, y + 3.0, 13.5, 9.0, 3.0, 3.0), false); move(8.0, 20.0); line(16.0, 20.0); move(12.0, 16.0); line(12.0, 20.0) }
+            DesktopIcon.GEAR -> {
+                path.append(java.awt.geom.Ellipse2D.Double(x + 6.75, y + 6.75, 4.5, 4.5), false)
+                path.append(java.awt.geom.Ellipse2D.Double(x + 3.75, y + 3.75, 10.5, 10.5), false)
+                for (step in 0 until 8) {
+                    val angle = Math.PI / 4 * step
+                    move(12 + 7 * Math.cos(angle), 12 + 7 * Math.sin(angle))
+                    line(12 + 10 * Math.cos(angle), 12 + 10 * Math.sin(angle))
+                }
+            }
         }
         brush.draw(path)
     }
@@ -554,4 +562,4 @@ internal class DesktopStyle(val dark: Boolean) {
     }
 }
 
-internal enum class DesktopIcon { BOLT, LAYERS, TREND, MONITOR }
+internal enum class DesktopIcon { BOLT, LAYERS, TREND, GEAR }

@@ -6,6 +6,8 @@ import android.system.Os
 import android.system.OsConstants
 import android.system.StructPollfd
 import android.util.Log
+import com.whitegame.app.i18n.tr
+import com.whitegame.app.log.EventLog
 import com.whitegame.app.network.DnsPacket
 import java.io.FileInputStream
 import java.io.FileOutputStream
@@ -61,8 +63,19 @@ class DnsForwarder(
 
     fun start() = reader.start()
 
+    /** Servers in the order queries try them; one that times out moves to the back at once. */
+    @Volatile private var order: List<String> = upstream
+
+    @Synchronized
+    private fun demote(server: String) {
+        val current = order
+        if (current.size < 2 || current.first() != server) return
+        order = current.drop(1) + server
+        EventLog.warn(tr("DNS %s timed out · switched to %s", server, order.first()))
+    }
+
     private fun relay(query: DnsPacket.UdpPacket) {
-        for (server in upstream) {
+        for (server in order) {
             try {
                 DatagramSocket().use { socket ->
                     check(service.protect(socket)) { "Could not protect DNS socket" }
@@ -96,7 +109,8 @@ class DnsForwarder(
                 }
                 return
             } catch (_: Exception) {
-                // Next server in the list, if the user gave more than one.
+                // Instant replacement: later queries skip straight to the next server.
+                if (running.get()) demote(server)
             }
         }
     }

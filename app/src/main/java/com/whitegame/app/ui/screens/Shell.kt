@@ -24,7 +24,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Insights
 import androidx.compose.material.icons.outlined.Layers
-import androidx.compose.material.icons.outlined.PhoneAndroid
+import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material.icons.outlined.Bolt
 import androidx.compose.material.icons.outlined.DarkMode
 import androidx.compose.material.icons.outlined.LightMode
@@ -78,7 +78,7 @@ private enum class Destination(val label: String, val icon: ImageVector) {
     Connect("Connect", Icons.Outlined.Bolt),
     Tunnels("Tunnels", Icons.Outlined.Layers),
     Network("Network", Icons.Outlined.Insights),
-    Device("Device", Icons.Outlined.PhoneAndroid)
+    Settings("Settings", Icons.Outlined.Settings)
 }
 
 @Composable
@@ -113,7 +113,7 @@ fun Root() {
                     )
                     Destination.Tunnels -> TunnelsScreen()
                     Destination.Network -> NetworkScreen()
-                    Destination.Device -> DeviceScreen()
+                    Destination.Settings -> SettingsScreen()
                 }
             }
         }

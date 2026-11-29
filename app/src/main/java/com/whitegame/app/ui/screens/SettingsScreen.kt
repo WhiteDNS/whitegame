@@ -1,0 +1,167 @@
+package com.whitegame.app.ui.screens
+
+import android.app.Activity
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.ContentCopy
+import androidx.compose.material.icons.outlined.DeleteSweep
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.unit.dp
+import androidx.hilt.navigation.compose.hiltViewModel
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.whitegame.app.i18n.Language
+import com.whitegame.app.i18n.Tr
+import com.whitegame.app.log.EventLog
+import com.whitegame.app.log.LogEntry
+import com.whitegame.app.log.LogLevel
+import com.whitegame.app.ui.components.DataRow
+import com.whitegame.app.ui.components.EmptyState
+import com.whitegame.app.ui.components.Hairline
+import com.whitegame.app.ui.components.Quality
+import com.whitegame.app.ui.components.RowGroup
+import com.whitegame.app.ui.components.SecondaryButton
+import com.whitegame.app.ui.components.SectionHeader
+import com.whitegame.app.ui.components.StatusPill
+import com.whitegame.app.ui.components.Text
+import com.whitegame.app.ui.components.ToggleRow
+import com.whitegame.app.ui.components.VSpace
+import com.whitegame.app.ui.theme.LanguageMode
+import com.whitegame.app.ui.theme.Space
+import com.whitegame.app.ui.theme.ThemeMode
+import com.whitegame.app.ui.theme.Trace
+import com.whitegame.app.ui.theme.Trace3
+import com.whitegame.app.ui.theme.Type
+import com.whitegame.app.viewmodel.ConnectionViewModel
+
+/** Connection behaviour, appearance and the event log; replaces the old Device tab. */
+@Composable
+fun SettingsScreen(vm: ConnectionViewModel = hiltViewModel()) {
+    val log by EventLog.entries.collectAsStateWithLifecycle()
+    val context = LocalContext.current
+    val clipboard = LocalClipboardManager.current
+
+    LazyColumn(
+        Modifier.fillMaxSize(),
+        contentPadding = PaddingValues(start = Space.edge, end = Space.edge, bottom = LocalNavClearance.current),
+        verticalArrangement = Arrangement.spacedBy(Space.sm)
+    ) {
+        item {
+            VSpace(Space.sm)
+            ScreenHeader(title = "Settings", subtitle = "Connection behaviour, language and the event log")
+            VSpace(Space.md)
+            SectionHeader("Connection", "Applies to the next connection")
+        }
+        item {
+            RowGroup {
+                ToggleRow(
+                    title = "Switch on timeout",
+                    description = "Moves to the next fastest saved tunnel the moment the current one times out or stops answering",
+                    checked = vm.failover,
+                    onCheckedChange = vm::updateFailover
+                )
+                Hairline()
+                ToggleRow(
+                    title = "Competitive mode",
+                    description = "Only your games use the tunnel, with faster drop detection and a 15 s keepalive",
+                    checked = vm.competitive,
+                    onCheckedChange = vm::updateCompetitive
+                )
+                Hairline()
+                ToggleRow(
+                    title = "Reconnect automatically",
+                    description = "Retries up to 3 times when the handshake goes stale",
+                    checked = vm.autoReconnect,
+                    onCheckedChange = vm::updateAutoReconnect
+                )
+                Hairline()
+                ToggleRow(
+                    title = "Block traffic while connected",
+                    description = "For full protection, also turn on Always-on VPN in Android settings",
+                    checked = vm.killSwitch,
+                    onCheckedChange = vm::updateKillSwitch
+                )
+            }
+        }
+        item {
+            VSpace(Space.sm)
+            SectionHeader("Appearance")
+        }
+        item {
+            RowGroup {
+                DataRow(
+                    "Language",
+                    if (Tr.language == Language.PERSIAN) Language.PERSIAN.nativeName else Language.ENGLISH.nativeName,
+                    valueStyle = Type.body,
+                    onClick = { (context as? Activity)?.let(LanguageMode::toggle) }
+                )
+                Hairline()
+                DataRow(
+                    "Theme", if (ThemeMode.dark) "Dark" else "Light", valueStyle = Type.body,
+                    onClick = { ThemeMode.toggle(context) }
+                )
+            }
+        }
+        item {
+            VSpace(Space.sm)
+            SectionHeader("Log", "Connections, drops, switches and DNS changes since the app opened")
+        }
+        item {
+            Row(horizontalArrangement = Arrangement.spacedBy(Space.sm)) {
+                SecondaryButton(
+                    "Copy log", onClick = { clipboard.setText(AnnotatedString(EventLog.export())) },
+                    icon = Icons.Outlined.ContentCopy, enabled = log.isNotEmpty(),
+                    modifier = Modifier.weight(1f), height = 44.dp
+                )
+                SecondaryButton(
+                    "Clear", onClick = EventLog::clear, icon = Icons.Outlined.DeleteSweep,
+                    enabled = log.isNotEmpty(), modifier = Modifier.weight(1f), height = 44.dp
+                )
+            }
+        }
+        if (log.isEmpty()) {
+            item { RowGroup { EmptyState("No events yet", "Connect a tunnel or apply a DNS and events appear here.") } }
+        } else {
+            item {
+                RowGroup {
+                    log.forEachIndexed { i, entry ->
+                        if (i > 0) Hairline()
+                        LogRow(entry)
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun LogRow(entry: LogEntry) {
+    Row(
+        Modifier.fillMaxWidth().padding(horizontal = Space.lg, vertical = 10.dp),
+        verticalAlignment = Alignment.Top,
+        horizontalArrangement = Arrangement.spacedBy(Space.md)
+    ) {
+        Column(horizontalAlignment = Alignment.Start) {
+            Text(EventLog.time(entry.at), color = Trace3, style = Type.monoSm)
+            VSpace(4.dp)
+            when (entry.level) {
+                LogLevel.INFO -> StatusPill("Info", Quality.Good)
+                LogLevel.WARN -> StatusPill("Switch", Quality.Caution)
+                LogLevel.ERROR -> StatusPill("Error", Quality.Bad)
+            }
+        }
+        Text(entry.text, color = Trace, style = Type.small, modifier = Modifier.weight(1f))
+    }
+}

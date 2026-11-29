@@ -21,14 +21,6 @@ internal class DesktopStore(val directory: Path) {
             desktopProfile(it.getString("config"), it.getString("name"), it.getString("id"))
         }
 
-    val reports: List<DesktopReport>
-        get() = data.objects("reports").map { report ->
-            DesktopReport(
-                report.getString("id"), DesktopReportKind.valueOf(report.getString("kind")),
-                report.getString("title"), report.objects("rows").map(::readMeasurement)
-            )
-        }
-
     val dnsResolvers: List<DesktopDnsResolver>
         get() = data.objects("dnsResolvers").mapNotNull {
             runCatching {
@@ -64,32 +56,11 @@ internal class DesktopStore(val directory: Path) {
         }))
     }
 
-    fun saveReports(reports: List<DesktopReport>) {
-        put("reports" to JSONArray(reports.map {
-            JSONObject().put("id", it.id).put("kind", it.kind.name).put("title", it.title)
-                .put("rows", JSONArray(it.rows.map(::writeMeasurement)))
-        }))
-    }
-
     fun saveDnsResolvers(resolvers: List<DesktopDnsResolver>) {
         put("dnsResolvers" to JSONArray(resolvers.map {
             JSONObject().put("id", it.id).put("name", it.name).put("address", it.address)
         }))
     }
-
-    private fun writeMeasurement(row: DesktopMeasurement): JSONObject = JSONObject()
-        .put("id", row.id).put("name", row.name).put("endpoint", row.endpoint)
-        .put("protocol", row.protocol).put("latencyMs", row.latencyMs).put("jitterMs", row.jitterMs)
-        .put("lossPercent", row.lossPercent).put("downloadMbps", row.downloadMbps)
-        .put("uploadMbps", row.uploadMbps).put("detail", row.detail).put("status", row.status)
-
-    private fun readMeasurement(row: JSONObject): DesktopMeasurement = DesktopMeasurement(
-        row.getString("id"), row.getString("name"), row.optString("endpoint"), row.optString("protocol"),
-        row.metric("latencyMs"), row.metric("jitterMs"), row.metric("lossPercent"),
-        row.metric("downloadMbps"), row.metric("uploadMbps"), row.optString("detail"), row.optString("status")
-    )
-
-    private fun JSONObject.metric(key: String): Double? = optDouble(key).takeIf { it.isFinite() }
 }
 
 internal fun JSONObject.objects(key: String): List<JSONObject> {

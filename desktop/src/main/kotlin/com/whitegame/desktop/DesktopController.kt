@@ -5,6 +5,8 @@ import com.whitegame.app.i18n.Language
 import com.whitegame.app.i18n.Tr
 import com.whitegame.app.i18n.tr
 import com.whitegame.app.connection.ConfigException
+import com.whitegame.app.connection.Failover
+import com.whitegame.app.log.EventLog
 import com.whitegame.app.connection.EnrollmentKey
 import com.whitegame.app.connection.HostedProvisioning
 import com.whitegame.app.connection.Keys
@@ -14,10 +16,8 @@ import com.whitegame.app.data.DnsData
 import com.whitegame.app.data.SubscriptionSource
 import com.whitegame.app.model.DnsItem
 import com.whitegame.app.model.SubNode
-import com.whitegame.app.network.CloudflareSpeedResult
 import com.whitegame.app.network.NetworkProber
 import com.whitegame.app.network.RouteProbe
-import com.whitegame.app.network.SpeedStage
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
@@ -29,8 +29,6 @@ import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import java.time.LocalDateTime
-import java.time.format.DateTimeFormatter
 import java.util.UUID
 import javax.swing.SwingUtilities
 import kotlin.coroutines.CoroutineContext
@@ -60,19 +58,23 @@ internal class DesktopController(
         profiles = store.profiles,
         autoReconnect = store.flag("autoReconnect", true),
         killSwitch = store.flag("killSwitch", false),
+        failover = store.flag("failover", true),
+        competitive = store.flag("competitive", false),
         preferredDns = store.string("preferredDns").ifBlank { null },
         resolvers = bundledResolvers + store.dnsResolvers,
         subscriptionUrl = store.string("subscriptionUrl"),
-        catalogUrl = store.string("catalogUrl"),
-        reports = store.reports
+        catalogUrl = store.string("catalogUrl")
     )
+    private var lastAnswerAt = 0L
+    private var latencySavedAt = 0L
 
     fun show() {
         update { copy(selectedId = profiles.firstOrNull { it.id == store.string("selectedId") }?.id ?: profiles.firstOrNull()?.id) }
         window.isVisible = true
+        scope.launch { EventLog.entries.collect { entries -> update { copy(log = entries) } } }
         run("Reading device information…") {
             refreshSession()
-            inspect(samplePath = false)
+            inspect()
             discoverGames()
         }
         scope.launch {
@@ -141,6 +143,7 @@ internal class DesktopController(
                     update { copy(phase = DesktopPhase.DISCONNECTING, connectionMessage = "Disconnecting…") }
                     try {
                         withContext(Dispatchers.IO) { tunnels.disconnect() }
+                        EventLog.info(tr("Disconnected"))
                     } finally {
                         refreshSession()
                     }
@@ -150,9 +153,13 @@ internal class DesktopController(
                     preference("killSwitch", action.enabled) { copy(killSwitch = action.enabled) }
                     if (state.phase.isLive) notice("Kill switch setting applies on the next connection.")
                 }
+                is DesktopAction.Failover -> preference("failover", action.enabled) { copy(failover = action.enabled) }
+                is DesktopAction.Competitive -> {
+                    preference("competitive", action.enabled) { copy(competitive = action.enabled) }
+                    if (state.phase.isLive) notice("Competitive mode applies on the next connection.")
+                }
+                DesktopAction.ClearLog -> EventLog.clear()
                 DesktopAction.AnalyzeNetwork -> run("Analyzing the network…") { analyzeNetwork() }
-                DesktopAction.SpeedTest -> run("Measuring Cloudflare speed…") { speedTest() }
-                is DesktopAction.TestConfigs -> run("Preparing config tests…") { testConfigs(action.config) }
                 is DesktopAction.TestDns -> run("Measuring DNS…") { testDns(action) }
                 is DesktopAction.SaveDnsResolver -> saveDnsResolver(action)
                 is DesktopAction.DeleteDnsResolver -> deleteDnsResolver(action.id)
@@ -193,14 +200,6 @@ internal class DesktopController(
                 DesktopAction.AddAllSubscriptionProfiles -> {
                     val entries = subscriptions.filter { it.conf.isNotBlank() }
                     importProfiles(entries.map { it.conf }, "", entries.map { it.name })
-                }
-                DesktopAction.InspectDevice -> run("Reading device information…") { inspect(samplePath = true) }
-                is DesktopAction.SaveReport -> saveReport(action.kind)
-                is DesktopAction.LoadReport -> loadReport(action.id)
-                is DesktopAction.DeleteReport -> {
-                    val next = state.reports.filterNot { it.id == action.id }
-                    store.saveReports(next)
-                    update { copy(reports = next) }
                 }
                 DesktopAction.Stop, DesktopAction.Close -> Unit
             }
@@ -248,14 +247,67 @@ internal class DesktopController(
         }
     }
 
-    private suspend fun connect(profile: DesktopProfile) {
+    /** Connects [first]; when it fails and failover is on, tries each other saved tunnel once, fastest first. */
+    private suspend fun connect(first: DesktopProfile, alreadyTried: Set<String> = emptySet()) {
+        val tried = alreadyTried.toMutableSet()
+        var profile = first
+        while (true) {
+            tried += profile.id
+            try {
+                connectOnce(profile)
+                EventLog.info(tr("Connected · %s", profile.name))
+                return
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                val next = nextProfile(tried).takeIf {
+                    state.failover && state.phase == DesktopPhase.FAILED && !state.recoveryRequired
+                }
+                if (next == null) {
+                    EventLog.error(e.message ?: tr("Could not start tunnel."))
+                    throw e
+                }
+                EventLog.warn(tr("%s · switching to %s", e.message ?: profile.name, next.name))
+                progress(tr("Switching to %s…", next.name))
+                update { copy(selectedId = next.id) }
+                profile = next
+            }
+        }
+    }
+
+    private fun nextProfile(tried: Set<String>): DesktopProfile? {
+        val id = Failover.next(state.profiles.map(DesktopProfile::id), tried) { store.string(LATENCY_KEY + it).toLongOrNull() }
+        return state.profiles.firstOrNull { it.id == id }
+    }
+
+    /** Competitive mode: a 15 s keepalive keeps NAT mappings warm, so drops show up sooner. */
+    private fun tunedConfig(profile: DesktopProfile): String {
+        if (!state.competitive || profile.kind == "Xray") return profile.config
+        return runCatching {
+            val config = AwgConfig.parse(profile.config)
+            config.copy(peers = config.peers.map {
+                it.copy(persistentKeepalive = Failover.COMPETITIVE_KEEPALIVE.toString())
+            }).toConfText()
+        }.getOrDefault(profile.config)
+    }
+
+    /** The chosen resolver first, then the fastest others from the last DNS test, so the system falls back at once. */
+    private fun dnsServers(primary: String?): List<String> {
+        if (primary == null) return emptyList()
+        val fallbacks = state.dns.filter { it.latencyMs != null }.mapNotNull { normalizedDnsAddress(it.endpoint) }
+        return (listOf(primary) + fallbacks).distinct().take(3)
+    }
+
+    private suspend fun connectOnce(profile: DesktopProfile) {
         val previousId = state.activeId
         update { copy(phase = DesktopPhase.CONNECTING, activeId = profile.id, connectionMessage = "Waiting for the system…") }
         try {
-            val dns = state.preferredDns?.let(::listOf).orEmpty()
+            val dns = dnsServers(state.preferredDns)
             val killSwitch = state.killSwitch
             val reconnect = state.autoReconnect
-            withContext(Dispatchers.IO) { tunnels.connect(profile.name, profile.config, killSwitch, reconnect, dns) }
+            val config = tunedConfig(profile)
+            withContext(Dispatchers.IO) { tunnels.connect(profile.name, config, killSwitch, reconnect, dns) }
+            lastAnswerAt = System.currentTimeMillis()
             update { copy(connectionSince = System.currentTimeMillis(), latencyHistory = emptyList()) }
             refreshSession()
         } catch (e: Exception) {
@@ -285,6 +337,7 @@ internal class DesktopController(
         } ?: return
         if (samplePing && (state.activeId != activeId || applyingNetwork)) return
         val (status, ping) = result
+        if (samplePing && activeId != null) watchPath(activeId, status, ping, sample)
         val nextPhase = when (status.phase) {
             "starting" -> DesktopPhase.RECONNECTING
             "failed", "recovery" -> DesktopPhase.FAILED
@@ -307,44 +360,34 @@ internal class DesktopController(
         }
     }
 
-    private suspend fun speedTest() {
-        update { copy(speed = DesktopMeasurement("speed", "Current route", status = "Measuring")) }
-        try {
-            val measured = DesktopProbes.speed { stage, partial ->
-                progress(stage.label)
-                update { copy(speed = partial.row("speed", "Current route", measuring = true)) }
+    /** Records route latency for failover order and switches tunnels when the active one stops answering. */
+    private fun watchPath(activeId: String, status: WindowsTunnelStatus, ping: Double?, sampled: Boolean) {
+        val now = System.currentTimeMillis()
+        if (ping != null) {
+            lastAnswerAt = now
+            if (now - latencySavedAt > 60_000) {
+                latencySavedAt = now
+                store.put(LATENCY_KEY + activeId to ping.toLong())
             }
-            update { copy(speed = measured.row("speed", "Current route")) }
-        } catch (e: CancellationException) {
-            update { copy(speed = speed?.copy(status = "Stopped")) }
-            throw e
-        } catch (e: Exception) {
-            update { copy(speed = speed?.copy(status = "Failed", detail = e.message ?: "The speed test could not finish.")) }
-            throw e
         }
-    }
-
-    private suspend fun testConfigs(input: String) {
-        disconnectedForTest()
-        val entries = desktopConfigInputs(input)
-        val savedNames = state.profiles.associateBy { it.config.trim() }
-        update { copy(configTests = emptyList()) }
-        for ((index, entry) in entries.withIndex()) {
-            val id = "config-$index"
-            val profile = runCatching { desktopProfile(entry, savedNames[entry.trim()]?.name.orEmpty(), id) }.getOrNull()
-            val name = profile?.name ?: tr("Config %s", index + 1)
-            val row = try {
-                if (profile == null) throw ConfigException("This profile could not be read.")
-                DesktopProbes.configSpeed(profile.config) { stage, _ ->
-                    progress(tr("%s · %s/%s", tr(stage.label), index + 1, entries.size))
-                }.row(id, name, profile.endpoint, profile.kind)
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: Exception) {
-                DesktopMeasurement(id, name, profile?.endpoint.orEmpty(), profile?.kind.orEmpty(),
-                    detail = e.message ?: "Config test failed.", status = "Unavailable")
-            }
-            update { copy(configTests = configTests + row) }
+        if (state.phase != DesktopPhase.CONNECTED) return
+        val silentMs = now - lastAnswerAt
+        val handshake = status.lastHandshakeSeconds ?: 0L
+        val reason = when {
+            status.phase == "failed" -> tr("The tunnel stopped")
+            sampled && status.connected && silentMs > Failover.deadPathMs(state.competitive) -> tr("No answer for %s s", silentMs / 1000)
+            // Only with the forced keepalive: an idle WireGuard tunnel without one stops handshaking legitimately.
+            state.competitive && handshake > STALE_HANDSHAKE_SECONDS -> tr("Handshake stale for %s s", handshake)
+            else -> return
+        }
+        if (!state.failover || operation?.isActive == true) return
+        val next = nextProfile(setOf(activeId)) ?: return EventLog.error(reason)
+        EventLog.warn(tr("%s · switching to %s", reason, next.name))
+        lastAnswerAt = now
+        run(tr("Switching to %s…", next.name), networkChange = true) {
+            withContext(Dispatchers.IO) { tunnels.disconnect() }
+            update { copy(selectedId = next.id) }
+            connect(next, alreadyTried = setOf(activeId))
         }
     }
 
@@ -442,10 +485,11 @@ internal class DesktopController(
             connect(active)
         } else {
             withContext(Dispatchers.IO) {
-                if (resolver == null) tunnels.restoreDns() else tunnels.applyDns(listOf(resolver))
+                if (resolver == null) tunnels.restoreDns() else tunnels.applyDns(dnsServers(resolver))
             }
             preference("preferredDns", resolver) { copy(preferredDns = resolver) }
         }
+        if (resolver != null) EventLog.info(tr("DNS set to %s", resolver))
         notice(if (address == null) "Restored the default DNS settings." else tr("Using DNS %s.", address))
     }
 
@@ -570,32 +614,17 @@ internal class DesktopController(
         })
     }
 
-    private suspend fun inspect(samplePath: Boolean) {
-        val (device, engines) = withContext(Dispatchers.IO) {
-            val tools = listOf(
+    private suspend fun inspect() {
+        val engines = withContext(Dispatchers.IO) {
+            listOf(
                 "WireGuard" to DesktopEngines::wireGuard,
                 "AmneziaWG" to DesktopEngines::amnezia,
                 "Xray" to DesktopEngines::xray
             ).map { (name, resolve) ->
                 DesktopField(name, runCatching { resolve().toString() }.getOrElse { it.message ?: "Unavailable" })
             }
-            WindowsCatalog.device() to tools
         }
-        update {
-            copy(device = device, engines = engines, engineSummary = "WireGuard | AmneziaWG | Xray",
-                devicePath = if (samplePath) emptyList() else devicePath)
-        }
-        if (samplePath) {
-            progress("Sampling the current network path…")
-            val route = samplePath()
-            update { copy(devicePath = listOf(
-                DesktopField("Connection quality", route.status),
-                DesktopField("Average TCP delay", measurementValue(route.latencyMs, "ms", "Unavailable")),
-                DesktopField("Jitter", measurementValue(route.jitterMs, "ms", "Unavailable")),
-                DesktopField("Failed probes", measurementValue(route.lossPercent, "%", "Unavailable")),
-                DesktopField("Targets", "Cloudflare, Google and Quad9")
-            ), notice = "Device scan complete.") }
-        }
+        update { copy(engines = engines, engineSummary = "WireGuard | AmneziaWG | Xray") }
     }
 
     private fun saveProfile(config: String, name: String, id: String? = null): DesktopProfile {
@@ -636,32 +665,6 @@ internal class DesktopController(
         update { copy(profiles = next, selectedId = selected, notice = "Profile deleted.") }
     }
 
-    private fun saveReport(kind: DesktopReportKind) {
-        val rows = when (kind) {
-            DesktopReportKind.DNS -> state.dns
-            DesktopReportKind.CONFIGS -> state.configTests
-            DesktopReportKind.GAMES -> state.gameTests
-            DesktopReportKind.SPEED -> listOfNotNull(state.speed)
-        }
-        require(rows.isNotEmpty()) { "Run a test before saving its report." }
-        val date = LocalDateTime.now().format(DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm"))
-        val next = listOf(DesktopReport(UUID.randomUUID().toString(), kind, "${tr(kind.label)} · $date", rows)) + state.reports
-        store.saveReports(next)
-        update { copy(reports = next, notice = "Report saved.") }
-    }
-
-    private fun loadReport(id: String) {
-        val report = state.reports.firstOrNull { it.id == id } ?: return
-        update {
-            when (report.kind) {
-                DesktopReportKind.DNS -> copy(dns = report.rows)
-                DesktopReportKind.CONFIGS -> copy(configTests = report.rows)
-                DesktopReportKind.GAMES -> copy(gameTests = report.rows)
-                DesktopReportKind.SPEED -> copy(speed = report.rows.firstOrNull())
-            }.copy(notice = tr("Loaded %s.", report.title))
-        }
-    }
-
     private fun selected(): DesktopProfile? = state.profiles.firstOrNull { it.id == state.selectedId }
 
     private fun disconnectedForTest() {
@@ -674,26 +677,6 @@ internal class DesktopController(
         value >= 1_048_576 -> "%.1f MiB".format(value / 1_048_576.0)
         value >= 1_024 -> "%.1f KiB".format(value / 1_024.0)
         else -> "$value B"
-    }
-
-    private val SpeedStage.label: String get() = when (this) {
-        SpeedStage.LATENCY -> "Measuring HTTPS ping…"
-        SpeedStage.DOWNLOAD -> "Measuring download speed…"
-        SpeedStage.UPLOAD -> "Measuring upload speed…"
-    }
-
-    private fun CloudflareSpeedResult.row(
-        id: String, name: String, endpoint: String = "", protocol: String = "HTTPS", measuring: Boolean = false
-    ): DesktopMeasurement {
-        val status = when {
-            measuring -> "Measuring"
-            latencyMs != null && downloadMbps != null && uploadMbps != null -> "Complete"
-            latencyMs != null || downloadMbps != null || uploadMbps != null -> "Partial result"
-            else -> "No response"
-        }
-        return DesktopMeasurement(id, name, endpoint, protocol, latencyMs, jitterMs,
-            downloadMbps = downloadMbps, uploadMbps = uploadMbps,
-            status = status)
     }
 
     private fun progress(text: String) = update { copy(busy = text) }
@@ -710,6 +693,12 @@ internal class DesktopController(
         }
         state = state.change()
         window.render(state)
+    }
+
+    private companion object {
+        const val LATENCY_KEY = "latency:"
+        // WireGuard drops a session whose last handshake is older than 180 s.
+        const val STALE_HANDSHAKE_SECONDS = 180L
     }
 }
 

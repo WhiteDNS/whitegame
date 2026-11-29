@@ -16,7 +16,7 @@ internal val PERSIAN_CORE: Map<String, String> = mapOf(
     "Unsupported AmneziaWG link version: %s" to "نسخه لینک AmneziaWG پشتیبانی نمی‌شود: %s",
     "Unsupported WireGuard link field: %s" to "فیلد لینک WireGuard پشتیبانی نمی‌شود: %s",
     "WireGuard link contains invalid percent encoding" to "لینک WireGuard کدگذاری درصدی نامعتبر دارد",
-    "Reserved must contain exactly three bytes between 0 and 255" to "Reserved باید دقیقاً سه بایت بین ۰ تا ۲۵۵ باشد",
+    "Reserved must contain exactly three bytes between 0 and 255" to "Reserved باید دقیقاً سه بایت بین 0 تا 255 باشد",
     "Endpoint %s is missing a port" to "اندپوینت %s پورت ندارد",
     "Endpoint port %s is out of range" to "پورت اندپوینت %s خارج از محدوده است",
     "Endpoint %s must be host:port" to "اندپوینت %s باید به شکل host:port باشد",
@@ -45,7 +45,7 @@ internal val PERSIAN_CORE: Map<String, String> = mapOf(
     "%s %s prefix must be 0-%s" to "پیشوند %s در %s باید بین 0 و %s باشد",
     "key is empty" to "کلید خالی است",
     "key is not valid base64" to "کلید base64 معتبر نیست",
-    "key must decode to 32 bytes (got %s)" to "کلید باید ۳۲ بایت باشد (%s بایت است)",
+    "key must decode to 32 bytes (got %s)" to "کلید باید 32 بایت باشد (%s بایت است)",
     "Endpoint" to "اندپوینت",
     "Address" to "آدرس",
 
@@ -151,7 +151,7 @@ internal val PERSIAN_CORE: Map<String, String> = mapOf(
     "Cloudflare speed tests require an internet route in WireGuard AllowedIPs" to "تست سرعت Cloudflare به یک مسیر اینترنت در AllowedIPs کانفیگ WireGuard نیاز دارد",
     "WireGuard endpoint" to "اندپوینت WireGuard",
     "Enter at least one endpoint as host:port" to "دست‌کم یک اندپوینت به شکل host:port وارد کنید",
-    "Scan up to 64 endpoints at a time" to "هر بار حداکثر ۶۴ اندپوینت اسکن کنید",
+    "Scan up to 64 endpoints at a time" to "هر بار حداکثر 64 اندپوینت اسکن کنید",
 
     // Catalogs and probes
     "Unknown" to "نامشخص",
@@ -257,8 +257,8 @@ internal val PERSIAN_CORE: Map<String, String> = mapOf(
     "SOCKS reply closed" to "پاسخ SOCKS قطع شد",
     "Invalid SOCKS address type" to "نوع آدرس SOCKS نامعتبر است",
     "Cloudflare WARP" to "Cloudflare WARP",
-    "scalar must be 32 bytes" to "اسکالر باید ۳۲ بایت باشد",
-    "point must be 32 bytes" to "نقطه باید ۳۲ بایت باشد",
+    "scalar must be 32 bytes" to "اسکالر باید 32 بایت باشد",
+    "point must be 32 bytes" to "نقطه باید 32 بایت باشد",
     "WireGuard for Windows" to "WireGuard برای ویندوز",
     "AmneziaWG for Windows" to "AmneziaWG برای ویندوز",
     // Shown in a left-to-right address field, so the hint keeps only addresses.

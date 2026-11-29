@@ -8,18 +8,18 @@ import javax.swing.JComponent
 import javax.swing.JFrame
 import javax.swing.JLabel
 import javax.swing.JPanel
-import javax.swing.JTextArea
 import javax.swing.JTextField
 import javax.swing.SwingUtilities
 import com.whitegame.app.i18n.tr
+import com.whitegame.app.log.EventLog
+import com.whitegame.app.log.LogLevel
 
 internal class DesktopPages(
     private val ui: DesktopStyle,
     private val model: DesktopState,
     private val drafts: DesktopDrafts,
     private val dispatch: (DesktopAction) -> Unit,
-    owner: JFrame,
-    private val testProfile: (DesktopProfile) -> Unit
+    owner: JFrame
 ) {
     private val dialogs = DesktopDialogs(owner, ui, dispatch)
     private val idle get() = model.busy == null
@@ -148,15 +148,7 @@ internal class DesktopPages(
             ui.column(instrument, connectAction, networkOptimizer, gap = DesktopSpace.md),
             ui.column(
                 ui.section("Session", "Starts when a tunnel comes up"),
-                session,
-                ui.spacer(DesktopSpace.sm),
-                ui.section("Connection options"),
-                if (DesktopPlatform.linux) ui.notice("WireGuard and AmneziaWG use the installed Linux tunnel tools.")
-                else ui.box(ui.column(
-                    ui.toggle("Auto-reconnect", model.autoReconnect) { dispatch(DesktopAction.AutoReconnect(it)) },
-                    ui.hairline(),
-                    ui.toggle("Kill switch", model.killSwitch, enabled = !isLive && idle) { dispatch(DesktopAction.KillSwitch(it)) }
-                ))
+                session
             )
         )
     }
@@ -241,7 +233,6 @@ internal class DesktopPages(
             ui.button(if (current) "Selected" else "Select", enabled = idle && !active && !current) {
                 dispatch(DesktopAction.SelectProfile(profile.id))
             },
-            ui.button("Test", enabled = canTestProfiles) { testProfile(profile) },
             ui.button("Edit", enabled = idle && !active) { dialogs.editProfile(profile) },
             ui.button("Delete", enabled = idle && !active) { dialogs.deleteProfile(profile) }
         )
@@ -260,64 +251,10 @@ internal class DesktopPages(
 
     fun network(tab: DesktopNetworkTab): JComponent = when (tab) {
         DesktopNetworkTab.DNS -> dns()
-        DesktopNetworkTab.CONFIGS -> configs()
         DesktopNetworkTab.GAMES -> games()
-        DesktopNetworkTab.SPEED -> speed()
     }
 
     private fun dns(): JComponent = desktopDnsPage(ui, model, drafts, dialogs, dispatch)
-
-    private fun configs(): JComponent {
-        val left = ui.column(
-            ui.section("Config tests", "HTTPS ping, download and upload through each profile"),
-            ui.grid(
-                ui.button("Load saved config", enabled = idle && model.profiles.isNotEmpty()) {
-                    dialogs.chooseProfile(model.profiles, "Load a saved config") { profile ->
-                        updateConfigEditor(profile.config)
-                    }
-                },
-                ui.button("Open file", enabled = idle) {
-                    dialogs.openConfig { _, text -> updateConfigEditor(text) }
-                }
-            ),
-            editArea("WireGuard configs, Xray share links or JSON", "config-draft", drafts.configs, rows = 9) { drafts.configs = it },
-            ui.notice("Disconnect WhiteGame first. A test can use up to 18 MB of data per config."),
-            ui.grid(
-                ui.button("Test ping & speed", primary = true, enabled = canTestProfiles) {
-                    dispatch(DesktopAction.TestConfigs(drafts.configs))
-                },
-                saveButton(DesktopReportKind.CONFIGS, model.configTests.isNotEmpty())
-            )
-        )
-        val results = ui.column(
-            ui.section("Config results"),
-            *model.configTests.map { measurement(it, forceBandwidth = true, extra = copyButton(it)) }
-                .ifEmpty { listOf(ui.notice("Run a profile test to see its latency, download and upload.")) }.toTypedArray()
-        )
-        return twoColumns(left, results)
-    }
-
-    private var configEditor: JTextArea? = null
-
-    private fun updateConfigEditor(value: String) {
-        drafts.configs = value
-        configEditor?.text = value
-    }
-
-    private fun speed(): JComponent {
-        val actions = ui.column(
-            ui.section("Cloudflare Speed Test"),
-            ui.notice("The test measures the route available to this PC. It uses up to 18 MB of data and shares the route’s IP address with Cloudflare."),
-            ui.grid(
-                ui.button("Run speed test", primary = true, enabled = idle) { dispatch(DesktopAction.SpeedTest) },
-                saveButton(DesktopReportKind.SPEED, model.speed != null)
-            )
-        )
-        val result = model.speed?.let {
-            measurement(it, forceBandwidth = true, extra = if (it.status == "Measuring") null else copyButton(it))
-        } ?: ui.notice("Run a speed test to see this connection’s latency, download and upload.")
-        return twoColumns(actions, ui.column(ui.section("Speed results"), result))
-    }
 
     private fun games(): JComponent {
         val search = ui.field(drafts.gameSearch).apply { name = "game-search" }
@@ -386,7 +323,6 @@ internal class DesktopPages(
         )
         val results = ui.column(
             ui.section("Game results", "HTTPS connection time to publisher endpoints"),
-            saveButton(DesktopReportKind.GAMES, model.gameTests.isNotEmpty()),
             *model.gameTests.map { measurement(it, latencyLabel = "HTTPS delay", extra = copyButton(it)) }
                 .ifEmpty { listOf(ui.notice("Choose Test latency or Compare routes on a game to see its results.")) }.toTypedArray(),
             ui.spacer(DesktopSpace.sm),
@@ -411,37 +347,53 @@ internal class DesktopPages(
         return ui.box(group)
     }
 
-    fun device(loadReport: (DesktopReport) -> Unit): JComponent {
-        val state = ui.column(
-            ui.section("Device scan"),
-            ui.button("Run device scan", primary = true, enabled = idle) { dispatch(DesktopAction.InspectDevice) },
-            ui.spacer(DesktopSpace.sm),
-            ui.section("Network path", "TCP probes to public resolvers"),
-            if (model.devicePath.isEmpty()) ui.notice("Run the device scan to measure the current connection.") else ui.table(model.devicePath),
-            ui.spacer(DesktopSpace.sm),
-            ui.section("PC details"),
-            if (model.device.isEmpty()) ui.notice("Run the device scan to see hardware and adapter information.") else deviceDetails(model.device),
+    fun settings(): JComponent {
+        val isLive = model.phase.isLive
+        val behaviour = ui.column(
+            ui.section("Connection", "Applies to the next connection"),
+            ui.box(ui.column(*listOfNotNull(
+                ui.toggle("Switch on timeout", model.failover) { dispatch(DesktopAction.Failover(it)) },
+                ui.resultText("Moves to the next fastest saved tunnel the moment the current one times out or stops answering"),
+                ui.hairline(),
+                ui.toggle("Competitive mode", model.competitive) { dispatch(DesktopAction.Competitive(it)) },
+                ui.resultText("Faster drop detection and a 15 s keepalive for WireGuard tunnels"),
+                ui.hairline(),
+                ui.toggle("Auto-reconnect", model.autoReconnect) { dispatch(DesktopAction.AutoReconnect(it)) },
+                ui.hairline().takeUnless { DesktopPlatform.linux },
+                ui.toggle("Kill switch", model.killSwitch, enabled = !isLive && idle) { dispatch(DesktopAction.KillSwitch(it)) }
+                    .takeUnless { DesktopPlatform.linux }
+            ).toTypedArray())),
+            *listOfNotNull(
+                ui.notice("WireGuard and AmneziaWG use the installed Linux tunnel tools.").takeIf { DesktopPlatform.linux }
+            ).toTypedArray(),
             ui.spacer(DesktopSpace.sm),
             ui.section("Engines"),
-            if (model.engines.isEmpty()) ui.notice("Run the device scan to check available tunnel engines.") else deviceDetails(model.engines)
+            if (model.engines.isEmpty()) ui.notice("Checking the installed tunnel engines…") else deviceDetails(model.engines)
         )
-        val reports = ui.column(
-            ui.section("Saved reports", "DNS, configs, games and speed tests"),
-            *model.reports.map { report ->
-                ui.box(ui.column(
-                    ui.label(report.title, ui.subtitle),
-                    ui.label(tr("%s · %s results", tr(report.kind.label), report.rows.size), ui.small, ui.trace2),
-                    ui.grid(
-                        ui.button("Copy") { dialogs.copy(report.rows.joinToString("\n\n", transform = ::asText)) },
-                        ui.button("Load", enabled = idle) { loadReport(report) },
-                        ui.button("Delete", enabled = idle) {
-                            if (dialogs.confirm(tr("Delete %s?", report.title), "Delete report")) dispatch(DesktopAction.DeleteReport(report.id))
-                        }
-                    )
-                ))
-            }.ifEmpty { listOf(ui.notice("Save a network test to view its report here.")) }.toTypedArray()
+        val rows = model.log.map { entry ->
+            val level = when (entry.level) {
+                LogLevel.INFO -> "Info" to ui.accent
+                LogLevel.WARN -> "Switch" to ui.warn
+                LogLevel.ERROR -> "Error" to ui.bad
+            }
+            ui.column(
+                ui.split(ui.legend(level.first, level.second), ui.label(EventLog.time(entry.at), ui.monoSmall, ui.trace3)),
+                ui.resultText(entry.text, ui.small, ui.trace),
+                gap = DesktopSpace.xs
+            )
+        }
+        val log = ui.column(
+            ui.section("Log", "Connections, drops, switches and DNS changes since the app opened"),
+            ui.grid(
+                ui.button("Copy log", enabled = rows.isNotEmpty()) { dialogs.copy(EventLog.export()) },
+                ui.button("Clear", enabled = rows.isNotEmpty()) { dispatch(DesktopAction.ClearLog) }
+            ),
+            if (rows.isEmpty()) ui.notice("Connect a tunnel or apply a DNS and events appear here.")
+            else ui.box(ui.column(*rows.flatMapIndexed { index, row ->
+                if (index == 0) listOf(row) else listOf(ui.hairline(), row)
+            }.toTypedArray()))
         )
-        return twoColumns(state, reports)
+        return twoColumns(behaviour, log)
     }
 
     private fun deviceDetails(rows: List<DesktopField>) = ui.box(ui.column(
@@ -454,17 +406,16 @@ internal class DesktopPages(
     private fun measurement(
         result: DesktopMeasurement,
         latencyLabel: String = "HTTPS ping",
-        forceBandwidth: Boolean = false,
         extra: JComponent? = null
     ): JComponent {
         val missing = if (result.status == "Measuring") "Pending" else "Unavailable"
         val fields = buildList {
             add(DesktopField(latencyLabel, measurementValue(result.latencyMs, "ms", missing)))
-            if (forceBandwidth || result.downloadMbps != null || result.uploadMbps != null) {
+            if (result.downloadMbps != null || result.uploadMbps != null) {
                 add(DesktopField("Download", measurementValue(result.downloadMbps, "Mbps", missing)))
                 add(DesktopField("Upload", measurementValue(result.uploadMbps, "Mbps", missing)))
             }
-            if (forceBandwidth || result.jitterMs != null) add(DesktopField("Jitter", measurementValue(result.jitterMs, "ms", missing)))
+            if (result.jitterMs != null) add(DesktopField("Jitter", measurementValue(result.jitterMs, "ms", missing)))
             if (result.lossPercent != null) add(DesktopField("Failed probes", measurementValue(result.lossPercent, "%")))
         }
         val name = ui.resultText(result.name, ui.subtitle, ui.trace)
@@ -479,9 +430,6 @@ internal class DesktopPages(
             extra
         ).toTypedArray()))
     }
-
-    private fun saveButton(kind: DesktopReportKind, enabled: Boolean) =
-        ui.button("Save report", enabled = idle && enabled) { dispatch(DesktopAction.SaveReport(kind)) }
 
     private fun copyButton(result: DesktopMeasurement) = ui.button("Copy report") { dialogs.copy(asText(result)) }
 
@@ -510,7 +458,6 @@ internal class DesktopPages(
             isEnabled = idle
             onEdit(onChange)
         }
-        if (fieldId == "config-draft") configEditor = editor
         return ui.column(ui.legend(label), ui.scroll(editor, height = (rows + 1) * DesktopSpace.lg))
     }
 

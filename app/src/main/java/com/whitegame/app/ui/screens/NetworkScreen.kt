@@ -80,10 +80,9 @@ import com.whitegame.app.ui.theme.Type
 import com.whitegame.app.viewmodel.ConnectionViewModel
 import com.whitegame.app.viewmodel.DnsViewModel
 import com.whitegame.app.viewmodel.GamesViewModel
-import com.whitegame.app.viewmodel.TestViewModel
 import com.whitegame.app.i18n.tr
 
-private val SECTIONS = listOf("DNS", "Configs", "Games", "Speed")
+private val SECTIONS = listOf("DNS", "Games")
 
 @Composable
 fun NetworkScreen() {
@@ -107,9 +106,7 @@ fun NetworkScreen() {
         ) { s ->
             when (s) {
                 0 -> DnsSection()
-                1 -> ConfigsSection()
-                2 -> GamesSection()
-                else -> CloudflareSpeedSection()
+                else -> GamesSection()
             }
         }
     }
@@ -157,15 +154,7 @@ private fun DnsSection(
                 )
             }
         }
-        item {
-            SecondaryButton(
-                "Save results", onClick = { vm.saveCurrent() },
-                enabled = vm.rows.any { it.pingMs != null },
-                modifier = Modifier.fillMaxWidth(), height = 44.dp
-            )
-        }
         item { ProgressStrip(vm.scanning, vm.progress.ifBlank { vm.updateMessage }) }
-        if (vm.saveMessage.isNotBlank()) item { Notice(vm.saveMessage) }
 
         if (vm.nearest.isNotEmpty()) {
             item {
@@ -317,199 +306,6 @@ private fun DnsCard(d: DnsItem, active: Boolean, onUse: () -> Unit) {
                 tr("jitter ±%sms · loss %s%% · %s", d.jitterMs ?: 0, d.lossPct ?: 0, tr(d.gameAdvice)),
                 color = Trace3, style = Type.small, maxLines = 2, overflow = TextOverflow.Ellipsis
             )
-        }
-    }
-}
-
-// ---------------------------------------------------------------- configs
-
-@Composable
-private fun ConfigsSection(vm: TestViewModel = hiltViewModel()) {
-    val context = LocalContext.current
-    val saved by vm.savedConfigs.collectAsStateWithLifecycle()
-    var chooseSaved by remember { mutableStateOf(false) }
-    if (chooseSaved) androidx.compose.material3.AlertDialog(
-        onDismissRequest = { chooseSaved = false },
-        containerColor = Panel,
-        titleContentColor = Trace,
-        title = { Text("Load a saved config", style = Type.title) },
-        text = {
-            LazyColumn(verticalArrangement = Arrangement.spacedBy(Space.sm)) {
-                items(saved, key = { it.id }) { config ->
-                    SecondaryButton(config.name, onClick = {
-                        vm.onTextChange(config.confText)
-                        chooseSaved = false
-                    }, modifier = Modifier.fillMaxWidth())
-                }
-            }
-        },
-        confirmButton = {
-            androidx.compose.material3.TextButton(onClick = { chooseSaved = false }) {
-                Text("Close", color = Trace2, style = Type.button)
-            }
-        }
-    )
-    LazyColumn(
-        Modifier.fillMaxSize().imePadding(),
-        contentPadding = androidx.compose.foundation.layout.PaddingValues(
-            start = Space.edge, end = Space.edge, bottom = LocalNavClearance.current
-        ),
-        verticalArrangement = Arrangement.spacedBy(Space.sm)
-    ) {
-        if (saved.isNotEmpty()) item {
-            SecondaryButton("Load saved config", onClick = { chooseSaved = true }, enabled = !vm.busy, modifier = Modifier.fillMaxWidth())
-        }
-        item {
-            Field(
-                legend = "Config text",
-                value = vm.text,
-                onValueChange = { vm.onTextChange(it) },
-                placeholder = "Paste WireGuard configs or links, Xray links, or JSON",
-                singleLine = false,
-                mono = true,
-                minHeight = 150.dp,
-                enabled = !vm.busy,
-                trailing = {
-                    if (!vm.busy) {
-                        IconAction(Icons.Outlined.ContentCopy, "Paste from clipboard", {
-                            readClipboard(context)?.let { vm.onTextChange(it) }
-                        })
-                    }
-                }
-            )
-        }
-        item {
-            Notice(
-                "Disconnect WhiteGame’s active tunnel before testing. Each config can use up to 18 MB and shares its route’s IP address with Cloudflare."
-            )
-        }
-        item {
-            Row(horizontalArrangement = Arrangement.spacedBy(Space.sm)) {
-                if (vm.busy) {
-                    SecondaryButton(
-                        "Stop", onClick = { vm.stop() }, icon = Icons.Outlined.Stop,
-                        modifier = Modifier.weight(1f), height = 48.dp
-                    )
-                } else {
-                    PrimaryButton(
-                        "Test ping & speed", onClick = { vm.startTest() }, icon = Icons.Outlined.PlayArrow,
-                        enabled = vm.text.isNotBlank(),
-                        modifier = Modifier.weight(1f), height = 48.dp
-                    )
-                }
-                SecondaryButton(
-                    "Save", onClick = { vm.saveCurrent() },
-                    enabled = !vm.busy && vm.nodes.any { it.reachable != null },
-                    modifier = Modifier.width(96.dp), height = 48.dp
-                )
-            }
-        }
-        item { ProgressStrip(vm.busy, vm.status) }
-        if (vm.saveMessage.isNotBlank()) item { Notice(vm.saveMessage) }
-
-        if (vm.nodes.isEmpty() && !vm.busy) {
-            item {
-                RowGroup {
-                    EmptyState(
-                        "Nothing tested yet",
-                        "Paste or load a WireGuard or Xray config to measure HTTPS ping and speed through that connection."
-                    )
-                }
-            }
-        } else {
-            items(vm.nodes, key = { it.protocol + ":" + it.host + ":" + it.port + ":" + it.index }) { n ->
-                ProxyCard(n) {
-                    copyToClipboard(context, "Config report", n.caption.ifBlank { n.detail })
-                }
-            }
-        }
-    }
-}
-
-@Composable
-private fun ProxyCard(n: ProxyNode, onCopy: () -> Unit) {
-    val configTest = n.isConfigTest || n.tlsMs != null
-    Column(
-        Modifier
-            .fillMaxWidth()
-            .clip(Shapes.panel)
-            .background(com.whitegame.app.ui.theme.Panel)
-            .border(1.dp, Line, Shapes.panel)
-            .padding(Space.lg)
-    ) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Text(
-                (n.serverFlag.ifBlank { "" } + " " + n.protocol).trim(),
-                color = Trace, style = Type.subtitle
-            )
-            Spacer(Modifier.weight(1f))
-            if (n.reachable != null) {
-                StatusPill(
-                    when (n.dropRisk) {
-                        "Low" -> "Stable"
-                        "Medium" -> "Some risk"
-                        "High" -> "Unstable"
-                        "Critical" -> "Unusable"
-                        else -> if (n.reachable == true) "Reachable" else "Unreachable"
-                    },
-                    when (n.dropRisk) {
-                        "Low" -> Quality.Good
-                        "Medium" -> Quality.Caution
-                        "High", "Critical" -> Quality.Bad
-                        else -> if (n.reachable == true) Quality.Good else Quality.Bad
-                    }
-                )
-            }
-        }
-        Spacer(Modifier.height(3.dp))
-        Text(n.name, color = Trace2, style = Type.small, maxLines = 1, overflow = TextOverflow.Ellipsis)
-        if (n.host.isNotBlank() && n.port > 0) {
-            val endpoint = if (':' in n.host && !n.host.startsWith("[")) "[${n.host}]:${n.port}" else "${n.host}:${n.port}"
-            Text(endpoint, color = Trace3, style = Type.monoSm)
-        }
-
-        if (configTest || n.reachable != null) {
-            Spacer(Modifier.height(Space.md))
-            if (configTest) {
-                DataRow("HTTPS ping", formatMetric(n.tlsMs?.toDouble(), "ms"))
-                Hairline()
-                DataRow("Download", formatMetric(n.downloadMbps, "Mbps"))
-                Hairline()
-                DataRow("Upload", formatMetric(n.uploadMbps, "Mbps"))
-                if (n.tcpJitter != null) {
-                    Hairline()
-                    DataRow("Jitter", formatMetric(n.tcpJitter?.toDouble(), "ms"))
-                }
-            } else if (n.tcpLoss != null) {
-                ProbeMetrics(n.tcpMs, n.tcpJitter, n.tcpLoss, latencyLabel = "Endpoint TCP")
-            }
-            if (n.serverRegion.isNotBlank()) {
-                Spacer(Modifier.height(Space.md))
-                Text(tr("Server region · %s %s", n.serverFlag, tr(n.serverRegion)), color = Trace2, style = Type.small)
-            }
-            if (n.dropAdvice.isNotBlank()) {
-                Spacer(Modifier.height(4.dp))
-                Text(n.dropAdvice, color = Trace2, style = Type.small)
-            }
-            if (n.caption.isNotBlank()) {
-                Spacer(Modifier.height(Space.md))
-                SecondaryButton("Copy report", onClick = onCopy, modifier = Modifier.fillMaxWidth(), height = 42.dp)
-            }
-        }
-    }
-}
-
-@Composable
-private fun MiniMetric(legend: String, value: String, unit: String) {
-    Column {
-        Legend(legend)
-        Spacer(Modifier.height(3.dp))
-        Row(verticalAlignment = Alignment.Bottom) {
-            Text(value, color = Trace, style = Type.mono)
-            if (unit.isNotEmpty()) {
-                Spacer(Modifier.width(2.dp))
-                Text(unit, color = Trace3, style = Type.monoSm)
-            }
         }
     }
 }

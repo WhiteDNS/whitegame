@@ -29,6 +29,7 @@ import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
 import javax.inject.Inject
+import com.whitegame.app.connection.WhiteGameVpnService
 import com.whitegame.app.i18n.tr
 
 /** How an installed app was recognised as a game — shown, so a wrong guess is explainable. */
@@ -122,6 +123,13 @@ class GamesViewModel @Inject constructor(
         private set
     var deviceGames by mutableStateOf<List<DeviceGame>>(emptyList())
         private set
+
+    /** Also records the packages, so competitive mode can route only these games through the tunnel. */
+    private fun publishGames(found: List<DeviceGame>) {
+        deviceGames = found
+        context.getSharedPreferences(WhiteGameVpnService.GAME_PREFS, Context.MODE_PRIVATE).edit()
+            .putStringSet(WhiteGameVpnService.GAME_PACKAGES, found.map { it.packageName }.toSet()).apply()
+    }
     var installedIds by mutableStateOf<Set<String>>(emptySet())
         private set
     var results by mutableStateOf<Map<String, Pair<String, String>>>(emptyMap())
@@ -166,7 +174,7 @@ class GamesViewModel @Inject constructor(
                     scanDevice()
                 }
                 games = list
-                deviceGames = found
+                publishGames(found)
                 installedIds = found.mapNotNull { it.gameId }.toSet()
                 if (!updating) updateMessage = summary()
             } catch (e: kotlinx.coroutines.CancellationException) {
@@ -222,7 +230,7 @@ class GamesViewModel @Inject constructor(
                 scanDevice()
             }
             games = list
-            deviceGames = found
+            publishGames(found)
             installedIds = found.mapNotNull { it.gameId }.toSet()
             results = emptyMap()
             updateMessage = buildString {
@@ -260,7 +268,7 @@ class GamesViewModel @Inject constructor(
                 playCache.put(info)
                 val (list, found) = withContext(Dispatchers.IO) { scanDevice() }
                 games = list
-                deviceGames = found
+                publishGames(found)
                 installedIds = found.mapNotNull { it.gameId }.toSet()
                 updateMessage = if (info.hosts.isEmpty()) tr("Google Play lists no publisher websites for %s", info.title.ifBlank { pkg })
                 else tr("Found publisher websites for %s: %s", info.title, info.hosts.joinToString(", "))

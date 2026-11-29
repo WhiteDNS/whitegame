@@ -223,25 +223,6 @@ fun ConnectScreen(
         VSpace(Space.sm)
         SessionRows(vm)
 
-        VSpace(Space.xl)
-        SectionHeader("Behaviour", "Applies to the next connection")
-        VSpace(Space.sm)
-        RowGroup {
-            ToggleRow(
-                title = "Block traffic while connected",
-                description = "For full protection, also turn on Always-on VPN in Android settings",
-                checked = vm.killSwitch,
-                onCheckedChange = { vm.updateKillSwitch(it) }
-            )
-            Hairline()
-            ToggleRow(
-                title = "Reconnect automatically",
-                description = "Retries up to 3 times when the handshake goes stale",
-                checked = vm.autoReconnect,
-                onCheckedChange = { vm.updateAutoReconnect(it) }
-            )
-        }
-
         VSpace(LocalNavClearance.current)
     }
 }

@@ -2,6 +2,7 @@ package com.whitegame.desktop
 
 import com.whitegame.app.i18n.Language
 import com.whitegame.app.i18n.Tr
+import com.whitegame.app.log.LogEntry
 import java.text.NumberFormat
 
 internal fun interface DesktopActions {
@@ -24,9 +25,10 @@ internal sealed interface DesktopAction {
     data object Disconnect : DesktopAction
     data class AutoReconnect(val enabled: Boolean) : DesktopAction
     data class KillSwitch(val enabled: Boolean) : DesktopAction
+    data class Failover(val enabled: Boolean) : DesktopAction
+    data class Competitive(val enabled: Boolean) : DesktopAction
+    data object ClearLog : DesktopAction
     data object AnalyzeNetwork : DesktopAction
-    data object SpeedTest : DesktopAction
-    data class TestConfigs(val config: String) : DesktopAction
     data class TestDns(val extraResolvers: String = "", val resolverId: String? = null) : DesktopAction
     data class SaveDnsResolver(val name: String, val address: String, val id: String? = null) : DesktopAction
     data class DeleteDnsResolver(val id: String) : DesktopAction
@@ -43,10 +45,6 @@ internal sealed interface DesktopAction {
     data object RankSubscription : DesktopAction
     data class AddSubscriptionProfile(val id: String) : DesktopAction
     data object AddAllSubscriptionProfiles : DesktopAction
-    data object InspectDevice : DesktopAction
-    data class SaveReport(val kind: DesktopReportKind) : DesktopAction
-    data class LoadReport(val id: String) : DesktopAction
-    data class DeleteReport(val id: String) : DesktopAction
     data object Stop : DesktopAction
     data object Close : DesktopAction
 }
@@ -60,10 +58,6 @@ internal enum class DesktopPhase(val label: String) {
     FAILED("Failed");
 
     val isLive: Boolean get() = this == CONNECTING || this == CONNECTED || this == RECONNECTING
-}
-
-internal enum class DesktopReportKind(val label: String) {
-    DNS("DNS"), CONFIGS("Config tests"), GAMES("Game tests"), SPEED("Speed test")
 }
 
 internal data class DesktopField(val label: String, val value: String)
@@ -107,13 +101,6 @@ internal data class DesktopGame(
     val canTest: Boolean = true
 )
 
-internal data class DesktopReport(
-    val id: String,
-    val kind: DesktopReportKind,
-    val title: String,
-    val rows: List<DesktopMeasurement>
-)
-
 internal data class DesktopState(
     val dark: Boolean = true,
     val language: Language = Tr.language,
@@ -131,22 +118,20 @@ internal data class DesktopState(
     val engineSummary: String = "",
     val autoReconnect: Boolean = true,
     val killSwitch: Boolean = false,
+    val failover: Boolean = true,
+    val competitive: Boolean = false,
+    val log: List<LogEntry> = emptyList(),
     val preferredDns: String? = null,
     val optimizer: DesktopMeasurement? = null,
     val suggestedDns: DesktopMeasurement? = null,
     val resolvers: List<DesktopDnsResolver> = emptyList(),
     val dns: List<DesktopMeasurement> = emptyList(),
-    val configTests: List<DesktopMeasurement> = emptyList(),
     val games: List<DesktopGame> = emptyList(),
     val gamesScanned: Boolean = false,
     val gameTests: List<DesktopMeasurement> = emptyList(),
-    val speed: DesktopMeasurement? = null,
     val endpointTests: List<DesktopMeasurement> = emptyList(),
     val subscription: List<DesktopMeasurement> = emptyList(),
     val subscriptionUrl: String = "",
     val catalogUrl: String = "",
-    val device: List<DesktopField> = emptyList(),
-    val devicePath: List<DesktopField> = emptyList(),
-    val engines: List<DesktopField> = emptyList(),
-    val reports: List<DesktopReport> = emptyList()
+    val engines: List<DesktopField> = emptyList()
 )

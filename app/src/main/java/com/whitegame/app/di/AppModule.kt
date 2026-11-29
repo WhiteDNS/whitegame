@@ -3,7 +3,6 @@ package com.whitegame.app.di
 import android.content.Context
 import com.whitegame.app.data.AssetLoader
 import com.whitegame.app.data.RemoteCatalog
-import com.whitegame.app.repository.ResultsRepository
 import dagger.Module
 import dagger.Provides
 import dagger.hilt.InstallIn
@@ -26,9 +25,4 @@ object AppModule {
         @ApplicationContext context: Context,
         remoteCatalog: RemoteCatalog
     ): AssetLoader = AssetLoader(context, remoteCatalog)
-
-    @Provides
-    @Singleton
-    fun provideResultsRepository(@ApplicationContext context: Context): ResultsRepository =
-        ResultsRepository(context)
 }

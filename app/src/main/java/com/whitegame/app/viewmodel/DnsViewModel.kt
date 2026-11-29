@@ -10,8 +10,7 @@ import com.whitegame.app.data.RemoteCatalog
 import com.whitegame.app.data.DnsData
 import com.whitegame.app.model.DnsItem
 import com.whitegame.app.network.NetworkProber
-import com.whitegame.app.repository.ResultsRepository
-import com.whitegame.app.repository.SavedDnsSnapshot
+import com.whitegame.app.connection.TunnelController
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -27,7 +26,7 @@ import com.whitegame.app.i18n.tr
 class DnsViewModel @Inject constructor(
     private val assetLoader: AssetLoader,
     private val remoteCatalog: RemoteCatalog,
-    private val resultsRepo: ResultsRepository
+    private val tunnels: TunnelController
 ) : ViewModel() {
 
     var rows by mutableStateOf<List<DnsItem>>(emptyList())
@@ -38,10 +37,6 @@ class DnsViewModel @Inject constructor(
         private set
     var progress by mutableStateOf("")
         private set
-    var savedSnapshots by mutableStateOf<List<SavedDnsSnapshot>>(emptyList())
-        private set
-    var saveMessage by mutableStateOf("")
-        private set
     var updateMessage by mutableStateOf("")
         private set
 
@@ -50,7 +45,6 @@ class DnsViewModel @Inject constructor(
 
     init {
         reloadFromAssets()
-        refreshHistory()
     }
 
     fun reloadFromAssets() {
@@ -77,10 +71,6 @@ class DnsViewModel @Inject constructor(
             }
             updating = false
         }
-    }
-
-    fun refreshHistory() {
-        savedSnapshots = resultsRepo.listDnsSnapshots().filter { it.items.any { d -> d.pingMs != null } }
     }
 
     fun stopScan() {
@@ -143,35 +133,12 @@ class DnsViewModel @Inject constructor(
                     .filter { it.pingMs != null }
                     .sortedBy { DnsData.distanceScore(it.pingMs, it.lossPct, it.jitterMs) }
                     .take(8)
+                // The fastest become DNS-only mode's instant replacements when the chosen DNS times out.
+                tunnels.rememberDnsRanking(nearest.map { it.ip })
                 progress = if (stopFlag) tr("stopped") else tr("done · %s reachable", updated.count { it.pingMs != null })
             } finally {
                 scanning = false
             }
         }
-    }
-
-    fun saveCurrent(title: String = "") {
-        val measured = rows.filter { it.pingMs != null }
-        if (measured.isEmpty()) {
-            saveMessage = "run a scan first"
-            return
-        }
-        resultsRepo.saveDns(title, measured)
-        refreshHistory()
-        saveMessage = tr("saved (%s)", measured.size)
-    }
-
-    fun deleteSnapshot(id: String) {
-        resultsRepo.deleteDns(id)
-        refreshHistory()
-    }
-
-    fun loadSnapshot(id: String) {
-        val snap = resultsRepo.loadDns(id) ?: return
-        rows = snap.items
-        nearest = snap.items.filter { it.pingMs != null }
-            .sortedBy { DnsData.distanceScore(it.pingMs, it.lossPct, it.jitterMs) }
-            .take(8)
-        progress = tr("loaded: %s", snap.title)
     }
 }

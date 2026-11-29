@@ -81,7 +81,7 @@ class TranslationCoverageTest {
         val STAYS_ENGLISH = setOf(
             "WireGuard", "AmneziaWG", "Xray", "Jc", "Jmin", "Jmax", "HeaderProtectionKey", "ContentPaddingAddition",
             "RekeyAfterTime", "RekeyTimeout", "RejectAfterTime", "KeepaliveTimeout", "MaxHandshakeAttempts",
-            "RandomTrailers", "DisableCookies", "PublicKey", "AllowedIPs", "PersistentKeepalive", "PrivateKey",
+            "RandomTrailers", "DisableCookies", "PublicKey", "AllowedIPs", "PersistentKeepalive", "PrivateKey", "HH:mm:ss",
             "PresharedKey", "Interface", "ListenPort", "Reserved", "IncludedApplications", "ExcludedApplications",
             "DnsForwarder", "DNS ", "WhiteGameVpn", "XrayVpn", "%.1f GB", "%.1f MB", "%.0f KB", "%.1f MiB", "%.1f KiB",
             "ForceIPv4v6", "ForceIPv4", "ForceIPv6", "Shecan", "Cloudflare", "Google", "Mobile Legends", "Free Fire",

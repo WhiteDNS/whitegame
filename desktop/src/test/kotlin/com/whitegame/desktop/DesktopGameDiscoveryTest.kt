@@ -3,12 +3,10 @@ package com.whitegame.desktop
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
-import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
-import java.io.IOException
 import java.nio.file.Files
 import java.nio.file.Path
 
@@ -74,15 +72,6 @@ class DesktopGameDiscoveryTest {
         Files.writeString(directory.resolve("games.json"), "not json")
 
         assertTrue(WindowsCatalog.games(directory).any { it.id == "counterstrike2" })
-    }
-
-    @Test
-    fun deviceDetailsStayAvailableWhenAdapterEnumerationFails() {
-        val fields = WindowsCatalog.device { throw IOException("Adapters unavailable") }.associate { it.label to it.value }
-        assertEquals("Unavailable", fields["Active adapters"])
-        assertNotNull(fields["System"])
-        assertNotNull(fields["Architecture"])
-        assertNotNull(fields["Logical processors"])
     }
 
     private fun steamGame(steam: Path, id: Int, title: String, state: Int = 4, hasInstallDirectory: Boolean = true) {

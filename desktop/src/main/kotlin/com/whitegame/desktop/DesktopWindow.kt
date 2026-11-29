@@ -27,11 +27,11 @@ import javax.swing.text.JTextComponent
 
 internal enum class DesktopPage(val label: String, val icon: DesktopIcon) {
     CONNECT("Connect", DesktopIcon.BOLT), TUNNELS("Tunnels", DesktopIcon.LAYERS),
-    NETWORK("Network", DesktopIcon.TREND), DEVICE("Device", DesktopIcon.MONITOR)
+    NETWORK("Network", DesktopIcon.TREND), SETTINGS("Settings", DesktopIcon.GEAR)
 }
 
 internal enum class DesktopNetworkTab(val label: String) {
-    DNS("DNS"), CONFIGS("Configs"), GAMES("Games"), SPEED("Speed")
+    DNS("DNS"), GAMES("Games")
 }
 
 internal class DesktopNavigation {
@@ -56,7 +56,6 @@ internal class DesktopNavigation {
 }
 
 internal class DesktopDrafts {
-    var configs = ""
     var dnsSearch = ""
     var extraResolverIps = ""
     var dnsResolverId: String? = null
@@ -161,7 +160,7 @@ internal class DesktopWindow(private val actions: DesktopActions) : JFrame("Whit
         if (replaceBody) {
             uptimeLabel = null
             sessionView = null
-            val pages = DesktopPages(style, state, drafts, actions::dispatch, this, ::showConfigTest)
+            val pages = DesktopPages(style, state, drafts, actions::dispatch, this)
             view.content.replace(when (page) {
                 DesktopPage.CONNECT -> pages.connect(
                     openTunnels = { navigate(DesktopPage.TUNNELS) },
@@ -170,7 +169,7 @@ internal class DesktopWindow(private val actions: DesktopActions) : JFrame("Whit
                 )
                 DesktopPage.TUNNELS -> pages.tunnels()
                 DesktopPage.NETWORK -> pages.network(networkTab)
-                DesktopPage.DEVICE -> pages.device(::openReport)
+                DesktopPage.SETTINGS -> pages.settings()
             }, BorderLayout.NORTH)
             bodyState = body
         } else {
@@ -209,7 +208,7 @@ internal class DesktopWindow(private val actions: DesktopActions) : JFrame("Whit
             DesktopPage.CONNECT -> "White²" to "WireGuard | AmneziaWG | Xray"
             DesktopPage.TUNNELS -> "Tunnels" to "WireGuard, AmneziaWG and Xray profiles"
             DesktopPage.NETWORK -> "Network" to "Measure the path your games actually take"
-            DesktopPage.DEVICE -> "Device" to "PC, network and saved results"
+            DesktopPage.SETTINGS -> "Settings" to "Connection behaviour, engines and the event log"
         }
         val text = style.column(style.label(title, style.brand), style.label(subtitle, style.small, style.trace2), gap = DesktopSpace.xs)
         val theme = style.button(if (state.dark) "Light mode" else "Dark mode") {
@@ -250,34 +249,12 @@ internal class DesktopWindow(private val actions: DesktopActions) : JFrame("Whit
         refresh(scrollPosition = navigation.current.scrollPosition)
     }
 
-    private fun showConfigTest(profile: DesktopProfile) {
-        drafts.configs = profile.config
-        navigate(DesktopPage.NETWORK, DesktopNetworkTab.CONFIGS)
-        actions.dispatch(DesktopAction.TestConfigs(profile.config))
-    }
-
-    private fun openReport(report: DesktopReport) {
-        val tab = when (report.kind) {
-            DesktopReportKind.DNS -> {
-                drafts.dnsSearch = ""
-                drafts.dnsResultsOnly = true
-                DesktopNetworkTab.DNS
-            }
-            DesktopReportKind.CONFIGS -> DesktopNetworkTab.CONFIGS
-            DesktopReportKind.GAMES -> DesktopNetworkTab.GAMES
-            DesktopReportKind.SPEED -> DesktopNetworkTab.SPEED
-        }
-        navigate(DesktopPage.NETWORK, tab)
-        actions.dispatch(DesktopAction.LoadReport(report.id))
-    }
-
     private fun visibleState(): List<Any?> {
         val shared = listOf(page, state.busy != null)
         return shared + when (page) {
             DesktopPage.CONNECT -> listOf(
                 state.profiles, state.selectedId, state.activeId, state.phase, state.connectionMessage,
-                state.preferredDns, state.autoReconnect, state.killSwitch,
-                state.recoveryRequired, state.optimizer, state.suggestedDns
+                state.preferredDns, state.recoveryRequired, state.optimizer, state.suggestedDns
             )
             DesktopPage.TUNNELS -> listOf(
                 state.profiles, state.selectedId, state.activeId, state.phase, state.endpointTests,
@@ -285,11 +262,12 @@ internal class DesktopWindow(private val actions: DesktopActions) : JFrame("Whit
             )
             DesktopPage.NETWORK -> listOf(networkTab) + when (networkTab) {
                 DesktopNetworkTab.DNS -> listOf(state.resolvers, state.dns, state.preferredDns)
-                DesktopNetworkTab.CONFIGS -> listOf(state.configTests, state.profiles, state.phase)
                 DesktopNetworkTab.GAMES -> listOf(state.games, state.gamesScanned, state.gameTests, state.catalogUrl)
-                DesktopNetworkTab.SPEED -> listOf(state.speed)
             }
-            DesktopPage.DEVICE -> listOf(state.device, state.devicePath, state.engines, state.reports)
+            DesktopPage.SETTINGS -> listOf(
+                state.autoReconnect, state.killSwitch, state.failover, state.competitive,
+                state.phase, state.engines, state.log
+            )
         }
     }
 

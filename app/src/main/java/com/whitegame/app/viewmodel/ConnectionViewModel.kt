@@ -73,6 +73,10 @@ class ConnectionViewModel @Inject constructor(
         private set
     var autoReconnect by mutableStateOf(true)
         private set
+    var failover by mutableStateOf(true)
+        private set
+    var competitive by mutableStateOf(false)
+        private set
 
     // ---- editor / import ----
     var editorMessage by mutableStateOf("")
@@ -126,6 +130,8 @@ class ConnectionViewModel @Inject constructor(
         viewModelScope.launch { tunnel.connectedSince.collectLatest { connectedSince = it } }
         viewModelScope.launch { tunnel.killSwitch.collectLatest { killSwitch = it } }
         viewModelScope.launch { tunnel.autoReconnect.collectLatest { autoReconnect = it } }
+        viewModelScope.launch { tunnel.failover.collectLatest { failover = it } }
+        viewModelScope.launch { tunnel.competitive.collectLatest { competitive = it } }
         viewModelScope.launch { tunnel.preferredDns.collectLatest { preferredDns = it } }
         viewModelScope.launch {
             tunnel.systemDns.collectLatest {
@@ -148,6 +154,8 @@ class ConnectionViewModel @Inject constructor(
 
     fun updateKillSwitch(v: Boolean) = tunnel.setKillSwitch(v)
     fun updateAutoReconnect(v: Boolean) = tunnel.setAutoReconnect(v)
+    fun updateFailover(v: Boolean) = tunnel.setFailover(v)
+    fun updateCompetitive(v: Boolean) = tunnel.setCompetitive(v)
 
     /**
      * Connect the selected tunnel, asking for VPN consent first if needed.

@@ -7,14 +7,12 @@ import com.whitegame.app.data.DnsData
 import com.whitegame.app.data.SubscriptionScan
 import com.whitegame.app.model.DnsItem
 import com.whitegame.app.model.SubNode
-import com.whitegame.app.network.CloudflareSpeedResult
 import com.whitegame.app.network.CloudflareSpeedTest
 import com.whitegame.app.network.DnsClient
 import com.whitegame.app.network.GameComparison
 import com.whitegame.app.network.NetworkProber
 import com.whitegame.app.network.ProbeStats
 import com.whitegame.app.network.RouteProbe
-import com.whitegame.app.network.SpeedStage
 import com.whitegame.app.xray.XrayConfig
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -60,38 +58,9 @@ internal data class GameTest(val host: String, val checked: Int, val routes: Lis
 }
 
 internal object DesktopProbes {
-    private const val SPEED_TIMEOUT_MS = 35_000L
     private const val START_TIMEOUT_MS = 5_000L
     private const val GAME_ROUTE_SAMPLES = 3
     private val loopback = InetAddress.getByAddress(byteArrayOf(127, 0, 0, 1))
-
-    suspend fun speed(onProgress: (SpeedStage, CloudflareSpeedResult) -> Unit = { _, _ -> }): CloudflareSpeedResult =
-        measureSpeed(null, onProgress)
-
-    suspend fun configSpeed(
-        config: String,
-        onProgress: (SpeedStage, CloudflareSpeedResult) -> Unit = { _, _ -> }
-    ): CloudflareSpeedResult {
-        val parsed = outbound(config)
-        return withSpeedRoute(DesktopEngines.xray(), parsed) { port -> measureSpeed(port, onProgress) }
-    }
-
-    private suspend fun measureSpeed(
-        socksPort: Int?,
-        onProgress: (SpeedStage, CloudflareSpeedResult) -> Unit
-    ): CloudflareSpeedResult {
-        var partial = CloudflareSpeedResult()
-        val finished = CloudflareSpeedTest(socksPort = socksPort).use { client ->
-            withTimeoutOrNull(SPEED_TIMEOUT_MS) {
-                client.measure { stage, result ->
-                    partial = result
-                    onProgress(stage, result)
-                }
-            }
-        }
-        if (finished == null && partial.latencyMs == null) throw IOException("Cloudflare speed test timed out")
-        return finished ?: partial
-    }
 
     suspend fun endpoints(
         config: String,

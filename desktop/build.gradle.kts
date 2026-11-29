@@ -9,7 +9,10 @@ kotlin {
     jvmToolchain(17)
     sourceSets.named("main") {
         kotlin.srcDir("../app/src/main/java")
-        kotlin.include("com/whitegame/desktop/**", "com/whitegame/app/network/RouteTlsPlatform.kt", "com/whitegame/app/i18n/**")
+        kotlin.include(
+            "com/whitegame/desktop/**", "com/whitegame/app/network/RouteTlsPlatform.kt", "com/whitegame/app/i18n/**",
+            "com/whitegame/app/log/**", "com/whitegame/app/connection/Failover.kt"
+        )
         kotlin.include(
             listOf(
                 "connection/AwgConfig", "connection/Curve25519", "connection/EnrollmentKey",

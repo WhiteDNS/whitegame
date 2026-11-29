@@ -4,7 +4,6 @@ import com.whitegame.app.model.DnsItem
 import org.json.JSONArray
 import org.json.JSONObject
 import java.net.HttpURLConnection
-import java.net.NetworkInterface
 import java.net.URI
 import java.nio.file.Files
 import java.nio.file.Path
@@ -145,22 +144,6 @@ internal object WindowsCatalog {
         return (catalogGames + otherGames.values)
             .sortedWith(compareByDescending<DesktopGame> { it.installed }.thenBy { it.title.lowercase(Locale.ROOT) })
     }
-
-    fun device(adapters: () -> List<String> = ::activeAdapters): List<DesktopField> = listOf(
-        DesktopField("System", "${System.getProperty("os.name")} ${System.getProperty("os.version")}"),
-        DesktopField("Architecture", System.getProperty("os.arch")),
-        DesktopField("Logical processors", Runtime.getRuntime().availableProcessors().toString()),
-        DesktopField("Java", System.getProperty("java.version")),
-        DesktopField("Active adapters", runCatching { adapters().joinToString().ifBlank { "None" } }
-            .getOrDefault("Unavailable"))
-    )
-
-    private fun activeAdapters(): List<String> = NetworkInterface.getNetworkInterfaces()?.toList().orEmpty()
-        .mapNotNull { adapter ->
-            runCatching {
-                if (adapter.isUp && !adapter.isLoopback) adapter.displayName ?: adapter.name else null
-            }.getOrNull()
-        }
 
     private fun readGames(text: String): List<WindowsGame> {
         val entries = JSONObject(text).objects("games").mapNotNull { row ->

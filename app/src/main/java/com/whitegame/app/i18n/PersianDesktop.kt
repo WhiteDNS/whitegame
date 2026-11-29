@@ -161,7 +161,7 @@ internal val PERSIAN_DESKTOP: Map<String, String> = mapOf(
     "The clipboard is temporarily unavailable." to "کلیپ‌بورد موقتاً در دسترس نیست.",
 
     // DNS
-    "Enter a resolver name of up to 80 characters." to "نام سرور DNS را حداکثر با ۸۰ نویسه وارد کنید.",
+    "Enter a resolver name of up to 80 characters." to "نام سرور DNS را حداکثر با 80 نویسه وارد کنید.",
     "Enter a numeric IPv4 or IPv6 resolver address." to "آدرس عددی IPv4 یا IPv6 سرور DNS را وارد کنید.",
     "Standard · IPv6 primary" to "استاندارد · IPv6 اصلی",
     "Standard · IPv6 secondary" to "استاندارد · IPv6 ثانویه",
@@ -237,10 +237,10 @@ internal val PERSIAN_DESKTOP: Map<String, String> = mapOf(
     "HTTPS ping, download and upload through each profile" to "پینگ HTTPS، دانلود و آپلود از طریق هر پروفایل",
     "Open file" to "باز کردن فایل",
     "WireGuard configs, Xray share links or JSON" to "کانفیگ‌های WireGuard، لینک‌های اشتراک‌گذاری Xray یا JSON",
-    "Disconnect WhiteGame first. A test can use up to 18 MB of data per config." to "اول اتصال WhiteGame را قطع کنید. هر تست برای هر کانفیگ تا ۱۸ مگابایت داده مصرف می‌کند.",
+    "Disconnect WhiteGame first. A test can use up to 18 MB of data per config." to "اول اتصال WhiteGame را قطع کنید. هر تست برای هر کانفیگ تا 18 مگابایت داده مصرف می‌کند.",
     "Config results" to "نتایج کانفیگ",
     "Run a profile test to see its latency, download and upload." to "برای دیدن تأخیر، دانلود و آپلود یک پروفایل، تستش کنید.",
-    "The test measures the route available to this PC. It uses up to 18 MB of data and shares the route’s IP address with Cloudflare." to "این تست مسیر در دسترس این رایانه را می‌سنجد. تا ۱۸ مگابایت داده مصرف می‌کند و آدرس IP مسیر را با Cloudflare به اشتراک می‌گذارد.",
+    "The test measures the route available to this PC. It uses up to 18 MB of data and shares the route’s IP address with Cloudflare." to "این تست مسیر در دسترس این رایانه را می‌سنجد. تا 18 مگابایت داده مصرف می‌کند و آدرس IP مسیر را با Cloudflare به اشتراک می‌گذارد.",
     "Run a speed test to see this connection’s latency, download and upload." to "برای دیدن تأخیر، دانلود و آپلود این اتصال، تست سرعت بگیرید.",
     "Speed results" to "نتایج سرعت",
     "Scan this PC to find installed games." to "برای پیدا کردن بازی‌های نصب‌شده، این رایانه را اسکن کنید.",
@@ -324,7 +324,7 @@ internal val PERSIAN_DESKTOP: Map<String, String> = mapOf(
 
     // Windows
     "Catalog request returned HTTP %s." to "درخواست فهرست پاسخ HTTP %s داد.",
-    "Catalog exceeds 2 MB." to "حجم فهرست بیشتر از ۲ مگابایت است.",
+    "Catalog exceeds 2 MB." to "حجم فهرست بیشتر از 2 مگابایت است.",
     "Logical processors" to "پردازنده‌های منطقی",
     "Active adapters" to "کارت‌های شبکه فعال",
     "None" to "هیچ",
