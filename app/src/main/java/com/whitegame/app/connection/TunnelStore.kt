@@ -93,7 +93,7 @@ class TunnelStore @Inject constructor(
         }
         val existing = find(id)
         val tunnel = SavedTunnel(
-            id = id ?: ("t_" + System.currentTimeMillis() + "_" + (0..999).random()),
+            id = id ?: newId(),
             name = cleanName,
             confText = normalized,
             kind = parsed.kind,
@@ -119,7 +119,7 @@ class TunnelStore @Inject constructor(
         }
         val existing = find(id)
         val tunnel = SavedTunnel(
-            id = id ?: ("t_" + System.currentTimeMillis() + "_" + (0..999).random()),
+            id = id ?: newId(),
             name = name.trim().ifBlank { parsed.name }.take(48),
             confText = normalized,
             kind = TunnelKind.XRAY,
@@ -217,6 +217,9 @@ class TunnelStore @Inject constructor(
     companion object {
         private const val KEY_LIST = "tunnels"
         private const val KEY_SELECTED = "selected"
+
+        /** Bulk imports save many tunnels per millisecond; a duplicate id would overwrite one. */
+        internal fun newId(): String = "t_" + java.util.UUID.randomUUID()
 
         /** Splits a paste into WireGuard blocks, share-link lines, or one Xray JSON. */
         internal fun splitConfigs(text: String, additionalLink: (String) -> Boolean = { false }): List<String> {
