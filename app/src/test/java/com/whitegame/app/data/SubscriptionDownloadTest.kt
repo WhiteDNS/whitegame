@@ -65,4 +65,12 @@ class SubscriptionDownloadTest {
             assertTrue(error?.message.orEmpty().contains("Subscription expired"))
         }
     }
+
+    @Test fun `loader rejects a subscription larger than the size limit`() {
+        val oversized = "a".repeat(SubscriptionSource.BODY_LIMIT + 1)
+        Server(mapOf("/huge" to Reply(body = oversized))).use { server ->
+            val error = runCatching { ConfigSubscription.download(server.url + "/huge") }.exceptionOrNull()
+            assertTrue(error?.message.orEmpty().contains("larger than"))
+        }
+    }
 }

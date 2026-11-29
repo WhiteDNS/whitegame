@@ -30,19 +30,35 @@ object SubscriptionSource {
             val code = conn.responseCode
             if (code !in 200..299) {
                 val reason = runCatching {
-                    conn.errorStream?.bufferedReader()?.use { it.readText() }.orEmpty()
+                    conn.errorStream?.let { readCapped(it, ERROR_LIMIT, truncate = true) }.orEmpty()
                 }.getOrDefault("")
                 val message = runCatching { JSONObject(reason).optString("message") }.getOrNull()
                     .orEmpty().ifBlank { reason.trim().take(120) }
                 error("HTTP " + code + if (message.isNotBlank()) " / " + message else "")
             }
-            conn.inputStream.bufferedReader(Charsets.UTF_8).use { it.readText() }
+            readCapped(conn.inputStream, BODY_LIMIT, truncate = false)
         } finally {
             conn.disconnect()
         }
         val nodes = parse(body)
         if (nodes.isEmpty()) error("No servers found in that subscription")
         return nodes
+    }
+
+    // An unbounded readText() lets a hostile or broken server exhaust app memory.
+    internal const val BODY_LIMIT = 8 * 1024 * 1024
+    private const val ERROR_LIMIT = 4 * 1024
+
+    private fun readCapped(stream: java.io.InputStream, limit: Int, truncate: Boolean): String = stream.use { input ->
+        val out = java.io.ByteArrayOutputStream()
+        val buffer = ByteArray(16 * 1024)
+        while (out.size() <= limit) {
+            val count = input.read(buffer)
+            if (count < 0) break
+            out.write(buffer, 0, count)
+        }
+        if (out.size() > limit && !truncate) error("Subscription is larger than ${limit / (1024 * 1024)} MB")
+        String(out.toByteArray(), 0, minOf(out.size(), limit), Charsets.UTF_8)
     }
 
     fun parse(body: String, depth: Int = 0): List<SubNode> {
