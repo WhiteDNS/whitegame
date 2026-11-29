@@ -278,6 +278,10 @@ internal val PERSIAN_ANDROID_MORE: Map<String, String> = mapOf(
         "server/relay.py را روی سروری با مسیر بهتر اجرا کنید، سپس host:port آن را وارد کنید.",
     "Run server/relay.py on a host with a better route, then enter its host:port. Leave blank to connect directly." to
         "server/relay.py را روی سروری با مسیر بهتر اجرا کنید، سپس host:port آن را وارد کنید. برای اتصال مستقیم خالی بگذارید.",
+    "Ignore battery restrictions" to "نادیده گرفتن محدودیت باتری",
+    "Stops Android from pausing the tunnel, live ping and console sharing when the screen is off" to
+        "نمی‌گذارد اندروید هنگام خاموش بودن صفحه، تونل، پینگ زنده و اشتراک با کنسول را متوقف کند",
+
     // Console SharePoint (both apps)
     "Share with console" to "اشتراک با کنسول",
     "PlayStation and other consoles with a proxy setting" to "پلی‌استیشن و کنسول‌های دیگری که تنظیم پراکسی دارند",

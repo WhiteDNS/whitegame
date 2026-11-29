@@ -1,6 +1,15 @@
 package com.whitegame.app.ui.screens
 
 import android.app.Activity
+import android.content.Context
+import android.content.Intent
+import android.net.Uri
+import android.os.PowerManager
+import android.provider.Settings
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -55,6 +64,12 @@ fun SettingsScreen(vm: ConnectionViewModel = hiltViewModel()) {
     val log by EventLog.entries.collectAsStateWithLifecycle()
     val context = LocalContext.current
     val clipboard = LocalClipboardManager.current
+    // Re-read on every resume: the answer comes back from a system screen.
+    var unrestricted by remember { mutableStateOf(ignoresBatteryLimits(context)) }
+    LifecycleResumeEffect(Unit) {
+        unrestricted = ignoresBatteryLimits(context)
+        onPauseOrDispose { }
+    }
 
     LazyColumn(
         Modifier.fillMaxSize(),
@@ -95,6 +110,13 @@ fun SettingsScreen(vm: ConnectionViewModel = hiltViewModel()) {
                     description = "For full protection, also turn on Always-on VPN in Android settings",
                     checked = vm.killSwitch,
                     onCheckedChange = vm::updateKillSwitch
+                )
+                Hairline()
+                ToggleRow(
+                    title = "Ignore battery restrictions",
+                    description = "Stops Android from pausing the tunnel, live ping and console sharing when the screen is off",
+                    checked = unrestricted,
+                    onCheckedChange = { openBatterySettings(context, ask = it) }
                 )
             }
         }
@@ -204,6 +226,21 @@ fun SettingsScreen(vm: ConnectionViewModel = hiltViewModel()) {
                 }
             }
         }
+    }
+}
+
+private fun ignoresBatteryLimits(context: Context): Boolean =
+    context.getSystemService(PowerManager::class.java)?.isIgnoringBatteryOptimizations(context.packageName) == true
+
+/**
+ * Asking shows Android's own allow dialog. An app cannot restore the restriction itself, so
+ * turning it back on opens the system list where the user changes it.
+ */
+private fun openBatterySettings(context: Context, ask: Boolean) {
+    val request = Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, Uri.parse("package:" + context.packageName))
+    val list = Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS)
+    for (intent in if (ask) listOf(request, list) else listOf(list)) {
+        if (runCatching { context.startActivity(intent) }.isSuccess) return
     }
 }
 
