@@ -581,11 +581,19 @@ private fun ConsoleSharingCard(page: PageContext) {
         val proxy = state.lanProxyInfo
         when {
             proxy?.error != null -> UiText(proxy.error, UiType.small, ui.warning, translate = false)
-            proxy != null -> KeyValues(listOf(
-                DesktopField("Proxy server", proxy.addresses.joinToString(", ").ifEmpty { "—" }),
-                DesktopField("Port", proxy.port.toString()),
-                DesktopField("Devices using it", proxy.clients.toString())
-            ))
+            proxy != null -> {
+                // One copyable host:port per reachable address, for a PC, console or router.
+                proxy.addresses.forEach { address ->
+                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        UiText("$address:${proxy.port}", UiType.mono, monospace = true, translate = false, modifier = Modifier.weight(1f))
+                        UiButton("Copy", { page.dialogs.copy("$address:${proxy.port}") }, size = ButtonSize.Small, icon = Glyph.Copy,
+                            description = "Copy proxy address")
+                    }
+                }
+                KeyValues(listOf(DesktopField("Devices using it", proxy.clients.toString())))
+                UiText("Enter one address above as the proxy on the device. PC (Windows): Settings › Network & internet › Proxy › Manual proxy setup. PlayStation: Settings › Network › Set Up Internet Connection › your network › Advanced Settings › Proxy Server › Use. Xbox has no proxy setting: use the desktop app's sharing. Router: only models with an HTTP proxy option can use it. Store, login, chat and downloads go through the tunnel; game traffic over UDP does not.",
+                    UiType.caption, ui.mutedForeground)
+            }
             state.lanProxy -> UiText("Starts when a tunnel connects.", UiType.small, ui.mutedForeground)
         }
     }
