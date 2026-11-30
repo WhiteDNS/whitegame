@@ -72,7 +72,7 @@ CI runs Android tests and lint, desktop regression tests, and native DNS and
 authenticated WireGuard integration tests. The native checks cover Windows
 Server 2022 and Ubuntu 24.04 and 26.04. Windows also verifies Xray routing and
 cleanup through Wintun. GitHub-hosted runners isolate the native network changes
-from developer machines. [CI results](https://github.com/TaJirax/WhiteGame/actions)
+from developer machines. [CI results](https://github.com/WhiteDNS/whitegame/actions)
 
 ## Networking and measurements
 

@@ -2,7 +2,7 @@
 
 WhiteGame helps you check your connection for gaming on Android, Windows, and Linux. Test your speed, find installed games, and compare DNS resolvers and VPN profiles in one app.
 
-**[Download the latest release](https://github.com/TaJirax/WhiteGame/releases/latest)**
+**[Download the latest release](https://github.com/WhiteDNS/whitegame/releases/latest)**
 
 ## Get started
 
@@ -28,4 +28,4 @@ WhiteGame helps you check your connection for gaming on Android, Windows, and Li
 
 </details>
 
-[Technical README](README-technical.md) · [Desktop setup](desktop/README.md) · [Report an issue](https://github.com/TaJirax/WhiteGame/issues/new)
+[Technical README](README-technical.md) · [Desktop setup](desktop/README.md) · [Report an issue](https://github.com/WhiteDNS/whitegame/issues/new)
