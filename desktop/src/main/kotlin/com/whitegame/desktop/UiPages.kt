@@ -23,6 +23,7 @@ import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameMillis
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -61,7 +62,8 @@ internal fun StatusPage(page: PageContext) {
     val measured = samples.filterNotNull()
     var now by remember { mutableLongStateOf(System.currentTimeMillis()) }
     LaunchedEffect(state.connectionSince) {
-        while (state.connectionSince != null) { now = System.currentTimeMillis(); delay(1000) }
+        // Ticks once a second, and only when a frame is drawn, so an idle window does no work.
+        while (state.connectionSince != null) { delay(1000); withFrameMillis { now = System.currentTimeMillis() } }
     }
     PageHeader("Status", "What the tunnel is doing right now.")
     Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {

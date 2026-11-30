@@ -201,7 +201,7 @@ internal fun UiButton(
         verticalAlignment = Alignment.CenterVertically
     ) {
         val tint = if (enabled) content else content.copy(alpha = 0.5f)
-        if (icon != null) UiIcon(icon, tint, 16.dp)
+        if (icon != null) UiIcon(icon, tint, if (label.isEmpty()) 18.dp else 16.dp)
         if (label.isNotEmpty()) UiText(
             label, if (size == ButtonSize.Small) UiType.buttonSmall else UiType.button, tint,
             translate = false, maxLines = 1
@@ -377,18 +377,24 @@ internal fun Sparkline(samples: List<Double?>, modifier: Modifier = Modifier) {
         drawLine(colors.border, Offset(0f, baseline), Offset(size.width, baseline), 1f)
         if (measured.isEmpty()) return@Canvas
         val top = maxOf(measured.max() * 1.2, 40.0)
-        val step = size.width / 47f
-        val offset = (48 - values.size) * step
+        // Samples spread over the full width; the newest sits at the right edge.
+        val step = size.width / maxOf(values.size - 1, 1)
+        val offset = 0f
         var previous: Offset? = null
         val area = Path()
         values.forEachIndexed { index, value ->
-            if (value == null) { previous = null; return@forEachIndexed }
+            if (value == null) {
+                previous?.let { area.lineTo(it.x, baseline) }
+                previous = null
+                return@forEachIndexed
+            }
             val point = Offset(offset + index * step, (size.height - (value / top * size.height)).toFloat().coerceIn(2f, baseline))
             previous?.let { drawLine(colors.primary, it, point, 2f, StrokeCap.Round) }
-            if (previous == null) area.moveTo(point.x, baseline)
-            area.lineTo(point.x, point.y)
+            if (previous == null) { area.moveTo(point.x, baseline); area.lineTo(point.x, point.y) } else area.lineTo(point.x, point.y)
             previous = point
         }
+        previous?.let { area.lineTo(it.x, baseline) }
+        area.close()
         drawPath(area, Brush.verticalGradient(listOf(colors.primary.copy(alpha = 0.18f), Color.Transparent)))
         val last = values.indexOfLast { it != null }
         if (last >= 0) {
@@ -446,10 +452,10 @@ private fun DrawScope.drawGlyph(glyph: Glyph, tint: Color) {
             line(12f, 2.5f, 12f, 11f)
         }
         Glyph.Sun -> {
-            circle(12f, 12f, 4f)
+            circle(12f, 12f, 4.5f)
             for (i in 0 until 8) {
                 val a = Math.PI / 4 * i
-                line(12f + 7f * Math.cos(a).toFloat(), 12f + 7f * Math.sin(a).toFloat(), 12f + 9f * Math.cos(a).toFloat(), 12f + 9f * Math.sin(a).toFloat())
+                line(12f + 7.5f * Math.cos(a).toFloat(), 12f + 7.5f * Math.sin(a).toFloat(), 12f + 10.5f * Math.cos(a).toFloat(), 12f + 10.5f * Math.sin(a).toFloat())
             }
         }
         Glyph.Moon -> path { moveTo(20f, 14.5f); cubicTo(15f, 16f, 9f, 11f, 10.5f, 4f); cubicTo(6f, 5f, 3f, 9f, 3.5f, 13.5f); cubicTo(4f, 18f, 8f, 21f, 12.5f, 21f); cubicTo(16f, 21f, 19f, 18.5f, 20f, 14.5f); close() }
