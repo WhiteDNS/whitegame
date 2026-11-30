@@ -1,0 +1,309 @@
+name: Pipeline
+
+# One cycle from test to release. Every push to main runs every test; when all of them pass,
+# the run picks the next version itself, stamps it into the Android and desktop builds,
+# signs, tags and publishes the release. Pull requests run the tests only.
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      bump:
+        description: Which part of the version to raise for this release
+        type: choice
+        options: [patch, minor, major]
+        default: patch
+
+# Least privilege by default; the release job widens it to contents: write.
+permissions:
+  contents: read
+
+# Runs on main queue instead of overlapping, so two pushes never claim the same version.
+concurrency:
+  group: pipeline-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  version:
+    name: Choose version
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.pick.outputs.version }}
+      code: ${{ steps.pick.outputs.code }}
+      release: ${{ steps.pick.outputs.release }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - id: pick
+        name: Next version from the latest release tag
+        env:
+          BUMP: ${{ inputs.bump || 'patch' }}
+        run: |
+          set -eu
+          last=$(git tag --list 'v[0-9]*.[0-9]*.[0-9]*' --sort=-v:refname | head -1)
+          if [ -z "$last" ]; then
+            # First release: the version the sources already carry.
+            version=$(grep -oP 'versionName\s*=\s*"\K[0-9]+\.[0-9]+\.[0-9]+' app/build.gradle.kts)
+          else
+            IFS=. read -r major minor patch <<< "${last#v}"
+            case "$BUMP" in
+              major) version="$((major + 1)).0.0" ;;
+              minor) version="$major.$((minor + 1)).0" ;;
+              *)     version="$major.$minor.$((patch + 1))" ;;
+            esac
+          fi
+          IFS=. read -r major minor patch <<< "$version"
+          # Always increasing, so every release installs over the previous one.
+          code=$((major * 1000000 + minor * 1000 + patch))
+          release=false
+          if [ "$GITHUB_EVENT_NAME" != pull_request ] && [ "$GITHUB_REF" = refs/heads/main ]; then release=true; fi
+          echo "last=${last:-none} version=$version code=$code release=$release"
+          { echo "version=$version"; echo "code=$code"; echo "release=$release"; } >> "$GITHUB_OUTPUT"
+
+  android:
+    name: Android tests and debug build
+    needs: version
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+          cache: gradle
+      - name: Stamp version
+        run: bash .github/stamp-version.sh "${{ needs.version.outputs.version }}" "${{ needs.version.outputs.code }}"
+      # No signing secrets here: this job also runs for pull requests, including from forks.
+      - run: ./gradlew testDebugUnitTest assembleDebug lintDebug --no-daemon
+      - name: Upload test report
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: android-test-results
+          path: |
+            app/build/reports/tests/
+            app/build/reports/lint-results-debug.*
+
+  server:
+    name: Server Python ${{ matrix.python }} on ${{ matrix.os }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+        python: ['3.10', '3.12']
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python }}
+      - name: Provisioning, relay and admin tests
+        run: python -m unittest discover -s server/tests -v
+
+  server-wireguard:
+    name: Server WireGuard integration
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install WireGuard and namespace tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install --yes wireguard-tools iproute2 iputils-ping util-linux
+      - name: Enrollment, encrypted traffic, restart and revocation
+        shell: bash
+        run: |
+          set -euo pipefail
+          export WHITEGAME_PARENT_NETNS="$(readlink /proc/self/ns/net)"
+          export WHITEGAME_LIVE_WG=1
+          export WG_TEST_BIN=/usr/bin/wg
+          # Ubuntu's wg AppArmor profile only permits key files under /etc/wireguard.
+          export WG_TEST_KEY_DIR=/etc/wireguard
+          sudo --preserve-env=WHITEGAME_PARENT_NETNS,WHITEGAME_LIVE_WG,WG_TEST_BIN,WG_TEST_KEY_DIR \
+            unshare --net -- python3 -m unittest discover -s server/tests -p test_live_wireguard.py -v
+
+  desktop-windows:
+    name: Windows desktop build and integration
+    needs: version
+    runs-on: windows-2022
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+          cache: gradle
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.24.x'
+          cache: false
+      - name: Stamp version
+        shell: bash
+        run: bash .github/stamp-version.sh "${{ needs.version.outputs.version }}" "${{ needs.version.outputs.code }}"
+      - name: Build and test the Windows package
+        id: package
+        shell: pwsh
+        run: |
+          $manifestFile = Join-Path $env:RUNNER_TEMP 'whitegame-package.json'
+          ./desktop/package.ps1 -PackageManifest $manifestFile
+          $manifest = Get-Content -LiteralPath $manifestFile -Raw | ConvertFrom-Json
+          "archive=$($manifest.archive)" >> $env:GITHUB_OUTPUT
+      # These tests change networking only inside the disposable Windows runner.
+      - name: Verify Windows VPN and DNS integration
+        shell: pwsh
+        run: |
+          $manifestFile = Join-Path $env:RUNNER_TEMP 'whitegame-package.json'
+          ./desktop/windows-integration.ps1 -PackageManifest $manifestFile
+      - uses: actions/upload-artifact@v4
+        with:
+          name: whitegame-windows-x64
+          path: ${{ steps.package.outputs.archive }}
+          if-no-files-found: error
+      - name: Upload Windows test reports on failure
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: windows-test-results
+          path: |
+            desktop/build/reports/tests/
+            desktop/build/test-results/
+          if-no-files-found: ignore
+
+  desktop-linux:
+    name: Linux desktop build and tests
+    needs: version
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+          cache: gradle
+      - name: Stamp version
+        run: bash .github/stamp-version.sh "${{ needs.version.outputs.version }}" "${{ needs.version.outputs.code }}"
+      - name: Install desktop test dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install --yes xvfb xauth wireguard-tools iproute2 iputils-ping
+      - name: Build and test the Linux package
+        run: xvfb-run -a bash desktop/package-linux.sh
+      - name: Verify Linux VPN and DNS integration
+        timeout-minutes: 5
+        shell: bash
+        run: sudo --preserve-env=GITHUB_ACTIONS,RUNNER_ENVIRONMENT python3 desktop/src/test/fixtures/linux-network.py
+      - uses: actions/upload-artifact@v4
+        with:
+          name: whitegame-linux-x64
+          path: dist/WhiteGame-Linux-x64-*.tar.gz
+          if-no-files-found: error
+
+  desktop-linux-current:
+    name: Linux network integration on Ubuntu 26.04
+    runs-on: ubuntu-26.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Verify Linux VPN and DNS integration
+        shell: bash
+        run: |
+          sudo apt-get update
+          sudo apt-get install --yes wireguard-tools iproute2 iputils-ping
+          sudo --preserve-env=GITHUB_ACTIONS,RUNNER_ENVIRONMENT python3 desktop/src/test/fixtures/linux-network.py
+
+  release:
+    name: Sign, tag and publish
+    # Only after every test passed, and only for main: a pull request, including from a
+    # fork, never reaches the signing secrets.
+    if: needs.version.outputs.release == 'true'
+    needs: [version, android, server, server-wireguard, desktop-windows, desktop-linux, desktop-linux-current]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    env:
+      VERSION: ${{ needs.version.outputs.version }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+          cache: gradle
+      - name: Stamp version
+        run: bash .github/stamp-version.sh "$VERSION" "${{ needs.version.outputs.code }}"
+      - name: Restore signing keystore
+        env:
+          KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
+        run: |
+          if [ -z "$KEYSTORE_BASE64" ]; then
+            echo "::error::KEYSTORE_BASE64 secret is not set - see keystore/README.md"
+            exit 1
+          fi
+          printf '%s' "$KEYSTORE_BASE64" | base64 -d > keystore/whitebooster.jks
+      - name: Build release APKs
+        env:
+          WG_STORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+          WG_KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+        run: |
+          set -eu
+          mkdir -p dist
+          # Universal first, then move it aside: the per-ABI run writes into the same directory.
+          ./gradlew assembleRelease --no-daemon
+          cp app/build/outputs/apk/release/app-release.apk "dist/WhiteGame-${VERSION}-universal.apk"
+          ./gradlew assembleRelease -Pabi=armeabi-v7a,arm64-v8a --no-daemon
+          for abi in armeabi-v7a arm64-v8a; do
+            cp "app/build/outputs/apk/release/app-${abi}-release.apk" "dist/WhiteGame-${VERSION}-${abi}.apk"
+          done
+      # An unsigned or wrongly signed APK still builds, so verify rather than assume: publishing
+      # one ships a release existing installs refuse to upgrade to. Rotating the key means
+      # updating this digest too.
+      - name: Verify every APK is signed with the release key
+        env:
+          EXPECTED_SHA256: 5cf0a0e8eacf63ba83a43c47c93ceedbdf93cfac5a7b3cafdfd4e4814d027d5b
+        run: |
+          set -eu
+          apksigner=$(find "$ANDROID_HOME/build-tools" -name apksigner | sort -V | tail -1)
+          for apk in dist/*.apk; do
+            got=$("$apksigner" verify --print-certs "$apk" | grep -m1 -oE 'certificate SHA-256 digest: [0-9a-f]+' | awk '{print $NF}' || true)
+            echo "$apk -> ${got:-<unsigned>}"
+            if [ "$got" != "$EXPECTED_SHA256" ]; then
+              echo "::error::$apk signing cert ${got:-<unsigned>} does not match the WhiteGame release key"
+              exit 1
+            fi
+          done
+      - uses: actions/download-artifact@v4
+        with:
+          name: whitegame-windows-x64
+          path: dist/desktop
+      - uses: actions/download-artifact@v4
+        with:
+          name: whitegame-linux-x64
+          path: dist/desktop
+      - name: Tag and publish the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -eu
+          windows="dist/desktop/WhiteGame-Windows-x64-${VERSION}.zip"
+          linux="dist/desktop/WhiteGame-Linux-x64-${VERSION}.tar.gz"
+          test -f "$windows" && test -f "$linux"
+          # Creates tag v$VERSION on the tested commit; the next run counts up from it.
+          gh release create "v${VERSION}" dist/*.apk "$windows" "$linux" \
+            --target "$GITHUB_SHA" \
+            --title "WhiteGame ${VERSION}" \
+            --generate-notes
+      - name: Remove keystore from the runner
+        if: always()
+        run: rm -f keystore/whitebooster.jks

@@ -314,6 +314,8 @@ internal val PERSIAN_ANDROID_MORE: Map<String, String> = mapOf(
         "یکی از آدرس‌های بالا را به‌عنوان پراکسی در دستگاه وارد کنید. رایانه (ویندوز): Settings › Network & internet › Proxy › Manual proxy setup. پلی‌استیشن: Settings › Network › Set Up Internet Connection › شبکه شما › Advanced Settings › Proxy Server › Use. ایکس‌باکس تنظیم پراکسی ندارد: از اشتراک‌گذاری نسخه دسکتاپ استفاده کنید. مودم/روتر: فقط مدل‌هایی که گزینه پراکسی HTTP دارند. فروشگاه، ورود، چت و دانلودها از تونل می‌گذرند؛ ترافیک UDP بازی نمی‌گذرد.",
     "Copy proxy address" to "کپی آدرس پراکسی",
 
+    "App version" to "نسخه برنامه",
+
     // Desktop interface (Compose)
     "What the tunnel is doing right now." to "تونل همین حالا چه می‌کند.",
     "State" to "وضعیت",

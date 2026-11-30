@@ -206,6 +206,11 @@ fun SettingsScreen(vm: ConnectionViewModel = hiltViewModel()) {
                     "Theme", if (ThemeMode.dark) "Dark" else "Light", valueStyle = Type.body,
                     onClick = { ThemeMode.toggle(context) }
                 )
+                Hairline()
+                // Stamped by the release pipeline, so it always matches the published release.
+                DataRow("App version", remember {
+                    runCatching { context.packageManager.getPackageInfo(context.packageName, 0).versionName }.getOrNull().orEmpty()
+                })
             }
         }
         item {

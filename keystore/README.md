@@ -23,7 +23,7 @@ key means existing installs cannot upgrade, only reinstall.
 
 ## CI signing
 
-The release workflow (`.github/workflows/ci.yml`) rebuilds the keystore from
+The release workflow (`.github/workflows/pipeline.yml`) rebuilds the keystore from
 repository secrets. Set these once under
 *Settings → Secrets and variables → Actions*:
 
