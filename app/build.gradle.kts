@@ -96,6 +96,20 @@ android {
     }
 }
 
+// The last digit of the version code names the ABI (universal 0), so each per-ABI APK of a
+// release has its own code. The WhiteDNS F-Droid repository relies on this.
+val abiVersionDigit = mapOf("armeabi-v7a" to 1, "arm64-v8a" to 2, "x86" to 3, "x86_64" to 4)
+androidComponents {
+    onVariants { variant ->
+        variant.outputs.forEach { output ->
+            val abi = output.filters
+                .find { it.filterType == com.android.build.api.variant.FilterConfiguration.FilterType.ABI }
+                ?.identifier ?: return@forEach
+            output.versionCode.set(android.defaultConfig.versionCode!! + abiVersionDigit.getValue(abi))
+        }
+    }
+}
+
 dependencies {
     implementation("androidx.core:core-ktx:1.12.0")
     implementation("androidx.lifecycle:lifecycle-runtime-ktx:2.7.0")

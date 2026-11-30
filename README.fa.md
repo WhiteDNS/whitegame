@@ -34,6 +34,8 @@
 
 ## دانلود
 
+WhiteGame در [مخزن F-Droid وایت‌دی‌ان‌اس](https://whitedns.github.io/WhiteDNS-F-Droid/) هم هست؛ F-Droid فایل مناسب گوشی را نصب و خودکار به‌روز می‌کند.
+
 همه‌ی نسخه‌ها را پایپلاین ساخته، تست و امضا می‌کند. فایل‌ها در [آخرین ریلیز](https://github.com/WhiteDNS/whitegame/releases/latest) هستند.
 
 | پلتفرم | فایل | پیش‌نیاز |
@@ -41,6 +43,7 @@
 | اندروید (بیشتر گوشی‌ها) | `WhiteGame-<version>-arm64-v8a.apk` | اندروید ۶ به بالا (Xray و اسکن WARP: اندروید ۷ به بالا) |
 | اندروید (گوشی‌های قدیمی ۳۲ بیتی) | `WhiteGame-<version>-armeabi-v7a.apk` | اندروید ۶ به بالا |
 | اندروید (همه‌ی دستگاه‌ها) | `WhiteGame-<version>-universal.apk` | اندروید ۶ به بالا |
+| شبیه‌ساز، کروم‌بوک و تبلت x86 | `WhiteGame-<version>-x86_64.apk` یا `-x86.apk` | اندروید ۶ به بالا |
 | ویندوز | `WhiteGame-Windows-x64-<version>.zip` | ویندوز ۱۰ یا ۱۱، ۶۴ بیتی |
 | لینوکس | `WhiteGame-Linux-x64-<version>.tar.gz` | x86-64 با systemd-resolved |
 

@@ -65,8 +65,9 @@ jobs:
             esac
           fi
           IFS=. read -r major minor patch <<< "$version"
-          # Always increasing, so every release installs over the previous one.
-          code=$((major * 1000000 + minor * 1000 + patch))
+          # Always increasing, so every release installs over the previous one. The last digit is
+          # left for the ABI: per-ABI APKs add 1-4 (see app/build.gradle.kts), universal adds 0.
+          code=$(( (major * 1000000 + minor * 1000 + patch) * 10 ))
           release=false
           if [ "$GITHUB_EVENT_NAME" != pull_request ] && [ "$GITHUB_REF" = refs/heads/main ]; then release=true; fi
           echo "last=${last:-none} version=$version code=$code release=$release"
@@ -271,8 +272,8 @@ jobs:
           # Universal first, then move it aside: the per-ABI run writes into the same directory.
           ./gradlew assembleRelease --no-daemon
           cp app/build/outputs/apk/release/app-release.apk "dist/WhiteGame-${VERSION}-universal.apk"
-          ./gradlew assembleRelease -Pabi=armeabi-v7a,arm64-v8a --no-daemon
-          for abi in armeabi-v7a arm64-v8a; do
+          ./gradlew assembleRelease -Pabi=armeabi-v7a,arm64-v8a,x86,x86_64 --no-daemon
+          for abi in armeabi-v7a arm64-v8a x86 x86_64; do
             cp "app/build/outputs/apk/release/app-${abi}-release.apk" "dist/WhiteGame-${VERSION}-${abi}.apk"
           done
       # An unsigned or wrongly signed APK still builds, so verify rather than assume: publishing

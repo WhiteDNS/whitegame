@@ -41,6 +41,8 @@ the games you play, then keeps the connection healthy while you are in a match.
 
 ## Download
 
+Also in the [WhiteDNS F-Droid repository](https://whitedns.github.io/WhiteDNS-F-Droid/), which installs the right APK for your phone and keeps it updated.
+
 Every release is built, tested and signed by the [pipeline](https://github.com/WhiteDNS/whitegame/actions/workflows/pipeline.yml).
 Get the files from the [latest release](https://github.com/WhiteDNS/whitegame/releases/latest).
 
@@ -49,6 +51,7 @@ Get the files from the [latest release](https://github.com/WhiteDNS/whitegame/re
 | Android (most phones) | `WhiteGame-<version>-arm64-v8a.apk` | Android 6.0+ (Xray and WARP scans need 7.0+) |
 | Android (older 32-bit phones) | `WhiteGame-<version>-armeabi-v7a.apk` | Android 6.0+ |
 | Android (any device, larger) | `WhiteGame-<version>-universal.apk` | Android 6.0+ |
+| Android (emulators, Chromebooks, x86 tablets) | `WhiteGame-<version>-x86_64.apk` or `-x86.apk` | Android 6.0+ |
 | Windows | `WhiteGame-Windows-x64-<version>.zip` | Windows 10 or 11, x64 |
 | Linux | `WhiteGame-Linux-x64-<version>.tar.gz` | x86-64 with systemd-resolved |
 

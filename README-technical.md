@@ -69,8 +69,9 @@ from test to release. Nobody edits version numbers by hand.
 | Manual run (**Run workflow**) | Same as a push, with a choice of `patch`, `minor` or `major` bump. |
 
 1. **Choose version** reads the newest `v*` tag and picks the next version
-   (patch by default). `versionCode` is `major * 1000000 + minor * 1000 + patch`,
-   so it always increases. [`stamp-version.sh`](.github/stamp-version.sh) writes
+   (patch by default). `versionCode` is `(major * 1000000 + minor * 1000 + patch) * 10`,
+   so it always increases; per-ABI APKs add 1 to 4 to it (`armeabi-v7a`, `arm64-v8a`,
+   `x86`, `x86_64`) so every APK of a release has its own code. [`stamp-version.sh`](.github/stamp-version.sh) writes
    both into the Android and desktop builds for that run only; the repository
    files are not rewritten.
 2. **Tests** run in parallel: Android unit tests, lint and debug build; the
@@ -78,7 +79,7 @@ from test to release. Nobody edits version numbers by hand.
    WireGuard integration test in a network namespace; the Windows desktop build
    with native DNS, WireGuard and Xray/Wintun integration; Linux desktop tests
    and native network tests on Ubuntu 24.04 and 26.04.
-3. **Sign, tag and publish** builds the universal and per-ABI APKs with the
+3. **Sign, tag and publish** builds the universal APK and one APK per ABI with the
    release key from repository secrets, checks every APK's signing certificate
    against the pinned SHA-256 digest, creates the `v<version>` tag on the tested
    commit and publishes the APKs and desktop packages with generated notes.
