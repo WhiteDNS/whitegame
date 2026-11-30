@@ -1,0 +1,8 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Guides and troubleshooting
+    url: https://github.com/WhiteDNS/whitegame/blob/main/docs/guides/troubleshooting.md
+    about: Common errors and how to fix them
+  - name: Report a security vulnerability
+    url: https://github.com/WhiteDNS/whitegame/security/advisories/new
+    about: Report privately, not in a public issue

@@ -1,87 +1,97 @@
 # WhiteGame desktop
 
-WhiteGame for Windows targets x64 editions of Windows 10 and 11. Extract
-`WhiteGame-Windows-x64-7.3.1.zip` and open `WhiteGame.exe` from the extracted
-folder. The package includes Java, Xray 26.11.9, and Wintun. Keep the folders
-alongside the executable. [Xray release](https://github.com/XTLS/Xray-core/releases/tag/v26.11.9)
+[Back to WhiteGame](../README.md)
 
-On x86-64 Linux, extract `WhiteGame-Linux-x64-7.3.1.tar.gz` and run
-`WhiteGame/bin/WhiteGame`. The archive includes Java and the Linux Xray binary.
-Settings and profiles are saved under `$XDG_DATA_HOME/whitegame`, with
-`~/.local/share/whitegame` as the default.
+The desktop app runs on Windows 10 and 11 (x64) and x86-64 Linux. It has the
+same four pages as Android, **Connect**, **Tunnels**, **Network** and
+**Settings**, in English or Persian with light and dark themes.
 
-## Windows tunnel engines
+![WhiteGame desktop connected through a relay](../docs/images/desktop-status.png)
 
-| Profile | Engine |
-| --- | --- |
-| Xray and WARP with Reserved bytes | Bundled Xray and Wintun |
-| Standard WireGuard | Installed [WireGuard for Windows](https://www.wireguard.com/install/) |
-| AmneziaWG | Installed standalone [AmneziaWG Windows client](https://github.com/amnezia-vpn/amneziawg-windows-client/releases) |
+## Install
 
-**Device** shows the detected engines. For a nonstandard installation, set
-`WHITEGAME_WIREGUARD`, `WHITEGAME_AMNEZIAWG`, or `WHITEGAME_XRAY` to the
-corresponding executable's full path and restart WhiteGame. An alternate Xray
-installation needs `wintun.dll` next to `xray.exe` for device-wide routing.
+**Windows.** Extract `WhiteGame-Windows-x64-<version>.zip` from the
+[latest release](https://github.com/WhiteDNS/whitegame/releases/latest) and run
+`WhiteGame.exe`. Keep the folders next to the executable: they hold Java,
+Xray and Wintun. Profiles and settings are saved under `%LOCALAPPDATA%\WhiteGame`.
 
-Windows asks for administrator approval when WhiteGame starts a tunnel or
-applies system DNS. The main window runs with normal user permissions. Profiles
-and reports are saved under `%LOCALAPPDATA%\WhiteGame`.
+**Linux.** Extract `WhiteGame-Linux-x64-<version>.tar.gz` and run
+`WhiteGame/bin/WhiteGame`. The archive includes Java and Xray. Profiles and
+settings are saved under `$XDG_DATA_HOME/whitegame`, by default
+`~/.local/share/whitegame`.
 
-## Linux networking
+## Tunnel engines
 
-- Cloudflare speed tests, DNS scans, game measurements, and isolated Xray,
-  WireGuard, and WARP profile tests use the same measurement code as Windows.
-- Connect standard WireGuard with `wg-quick`. AmneziaWG requires
-  `awg-quick` and its kernel or userspace tunnel engine. WhiteGame applies
-  tunnel DNS to the tunnel adapter through `systemd-resolved` when available.
-  Systems using `resolvconf` use the installed tunnel tool's DNS integration.
-  [WireGuard configuration reference](https://git.zx2c4.com/wireguard-tools/about/src/man/wg-quick.8)
-- **Use DNS** temporarily changes the default-route adapter through
-  `systemd-resolved`. **Restore system DNS** or closing WhiteGame restores
-  the previous values if another program has left the override in place.
-  Linux network changes require a PolicyKit authentication agent for desktop
-  approval. [resolvectl documentation](https://www.freedesktop.org/software/systemd/man/latest/resolvectl.html)
-- Device-wide Xray, WARP profiles with Reserved bytes, and WhiteGame's
-  dedicated kill-switch control are available on Windows. Linux can import
-  and test Xray and WARP profiles in **Network → Configs**.
+| Profile | Windows | Linux |
+| --- | --- | --- |
+| Xray, and WARP with Reserved bytes | Bundled Xray and Wintun | Import and test only |
+| Standard WireGuard | [WireGuard for Windows](https://www.wireguard.com/install/) | `wg-quick` from `wireguard-tools` |
+| AmneziaWG | [AmneziaWG Windows client](https://github.com/amnezia-vpn/amneziawg-windows-client/releases) | `awg-quick` and its kernel or userspace engine |
 
-## Using the app
+**Settings › Engines** shows what WhiteGame found. For a nonstandard install,
+set `WHITEGAME_WIREGUARD`, `WHITEGAME_AMNEZIAWG` or `WHITEGAME_XRAY` to the
+executable's full path and restart WhiteGame. An alternate Xray needs
+`wintun.dll` next to `xray.exe`.
 
-- **Connect** selects a saved profile, starts or stops the tunnel, and shows its
-  status and available session statistics. Windows supports device-wide
-  tunneling and IP-based WireGuard split routes. Android package-based routing
-  rules are Android-only.
-- **Tunnels** imports config files or pasted links and edits saved profile values, manages subscriptions,
-  exports WireGuard-format profiles as files or QR codes, and offers WARP and
-  self-hosted enrollment. WireGuard endpoint scans use the selected profile and
-  the endpoints you enter. [Self-hosted WireGuard API](../server/README.md)
-- **Network → Configs** measures HTTPS ping, jitter, download, and upload through
-  supported Xray and standard WireGuard or WARP profiles. Disconnect an active
-  WhiteGame tunnel first. WireGuard needs an internet route in `AllowedIPs`.
-  For AmneziaWG, connect a profile with an internet route and measure it from
-  **Network → Speed**.
-- **Network → DNS** searches the bundled provider catalog, scans all or one
-  resolver, manages custom addresses, and can apply or restore a resolver.
-  **Network → Games** matches the catalog against installed Steam titles and,
-  on Windows, Epic installations and installed app records. Its route
-  comparisons measure publisher HTTPS endpoints. **Network → Speed** measures
-  the current connection using Cloudflare. [Cloudflare Speed Test](https://speed.cloudflare.com/)
-- **Device** also shows system and network-adapter information and opens saved
-  measurement reports.
+The window runs with normal user rights. Windows asks for administrator approval
+when WhiteGame starts a tunnel, changes system DNS or shares the tunnel with an
+adapter. Linux uses PolicyKit for the same changes, so a desktop authentication
+agent must be running.
+
+## Pages
+
+**Connect.** Start or stop the selected tunnel, watch live latency and the
+session (handshake age, data used, active path *direct* or *via relay*), and run
+the network optimizer. Press <kbd>Ctrl</kbd>+<kbd>Enter</kbd> to connect or
+disconnect from anywhere in the app.
+
+**Tunnels.** Create, import and edit WireGuard, AmneziaWG and Xray profiles;
+export WireGuard-format profiles as a file or QR code; load and rank a
+subscription; set a [relay path](../docs/guides/relay.md) and compare
+**direct vs relay**; run a WireGuard [endpoint scan](../docs/guides/warp.md);
+create a WARP or [self-hosted](../server/README.md) profile.
+
+![Tunnels page](../docs/images/desktop-tunnels.png)
+
+**Network › DNS.** Test the resolver list, add your own resolvers, set primary and
+secondary DNS for this PC (or for the tunnel while one is connected), check your
+public IP, and restore system DNS. [DNS guide](../docs/guides/dns.md)
+
+**Network › Games.** Finds installed Steam titles and, on Windows, Epic Games and
+registered apps that match the catalog. Compares HTTPS delay to each game's
+publisher endpoints across routes, and **Follow in match** points live ping at
+that game. [Route guide](../docs/guides/fastest-route.md)
+
+**Settings.** Connection behaviour (switch on timeout, competitive mode,
+auto-reconnect, kill switch, split by `AllowedIPs`), DNS override, **Share with
+console** (Windows adapter sharing for Xbox, PlayStation and Switch), **LAN
+proxy for PlayStation and PCs**, detected engines, language, theme and the
+event log. [Console guide](../docs/guides/console-sharing.md)
+
+## Linux notes
+
+- Tunnel DNS is applied to the tunnel adapter through `systemd-resolved` when
+  available. Systems using `resolvconf` rely on the tunnel tool's own DNS hook.
+- **Use DNS** changes the default-route adapter through `systemd-resolved`.
+  **Restore system DNS**, or closing WhiteGame, puts the previous values back.
+- Device-wide Xray, WARP with Reserved bytes, adapter sharing and the kill
+  switch are Windows-only.
 
 ## Build from source
 
-On x64 Windows with JDK 17, run these commands from the repository root.
+With JDK 17, from the repository root:
 
 ```powershell
+# Windows x64
 .\gradlew.bat -p desktop test
 .\desktop\package.ps1
 ```
 
-On x86-64 Linux with JDK 17, run `bash desktop/package-linux.sh` from the root.
+```bash
+# Linux x64 (runs the tests, then packages)
+bash desktop/package-linux.sh
+```
 
-The packaging scripts check the Xray archive's SHA-256 digest and write the
-portable ZIP to `dist\WhiteGame-Windows-x64-7.3.1.zip`. The release workflow
-also builds `dist/WhiteGame-Linux-x64-7.3.1.tar.gz` and publishes both packages
-after the native DNS and WireGuard checks pass on disposable Windows and Linux
-runners. Windows also runs an Xray TUN integration test.
+The packaging scripts verify the Xray archive's SHA-256 digest and write the
+portable package to `dist/`. Release packages are built by the
+[pipeline](../README-technical.md#release-pipeline), not by hand.

@@ -7,8 +7,8 @@
 | Platform | Application and network engines |
 | --- | --- |
 | Android | Kotlin, Jetpack Compose, and Hilt. Android 6.0 and later (`minSdk 23`, `targetSdk 34`). The bundled `libwg-go.so` runs WireGuard and AmneziaWG. Xray uses AndroidLibXrayLite in a separate `:xray` process and requires Android 7.0 or later. |
-| Windows x64 | The Kotlin/Swing app bundles Java, Xray, and Wintun. Device-wide WireGuard and AmneziaWG use their installed Windows clients. |
-| Linux x64 | The Kotlin/Swing app bundles Java and Xray for isolated tests. Device-wide WireGuard and AmneziaWG use the installed `wg-quick` and `awg-quick` tools. System DNS changes use `systemd-resolved`. |
+| Windows x64 | The Kotlin and Compose Multiplatform desktop app bundles Java, Xray, and Wintun. Device-wide WireGuard and AmneziaWG use their installed Windows clients. |
+| Linux x64 | The same Compose desktop app bundles Java and Xray for isolated tests. Device-wide WireGuard and AmneziaWG use the installed `wg-quick` and `awg-quick` tools. System DNS changes use `systemd-resolved`. |
 
 The desktop and Android apps share profile parsing, config export, and network
 measurement code. Desktop engine installation, privilege prompts, profile
@@ -58,32 +58,39 @@ Python regression suite and an isolated WireGuard integration test.
 
 ## Release pipeline
 
-1. Align Android's `versionName` and the desktop version. Increment Android's
-   `versionCode` for the update. [Android settings](app/build.gradle.kts)
-   · [Desktop settings](desktop/build.gradle.kts)
-2. Push a `verify/` branch and wait for the Android and desktop jobs to pass.
-3. Tag the verified commit with `v` followed by the version and push the tag.
-   GitHub Actions builds the release and checks each APK signing certificate
-   against the pinned SHA-256 digest. It publishes the universal Android APK,
-   both ARM APKs, the Windows x64 ZIP, and the Linux x64 tarball.
-   [Release workflow](.github/workflows/ci.yml)
+One workflow, [`pipeline.yml`](.github/workflows/pipeline.yml), takes every change
+from test to release. Nobody edits version numbers by hand.
 
-CI runs Android tests and lint, desktop regression tests, and native DNS and
-authenticated WireGuard integration tests. The native checks cover Windows
-Server 2022 and Ubuntu 24.04 and 26.04. Windows also verifies Xray routing and
-cleanup through Wintun. GitHub-hosted runners isolate the native network changes
-from developer machines. [CI results](https://github.com/WhiteDNS/whitegame/actions)
+| Event | What runs |
+| --- | --- |
+| Pull request to `main` | All tests. Nothing is published. |
+| Push to `main` | All tests, then a release when every job passes. |
+| Push that changes only docs (`*.md`, `docs/`, issue templates) | Nothing. Docs never create a release. |
+| Manual run (**Run workflow**) | Same as a push, with a choice of `patch`, `minor` or `major` bump. |
 
+1. **Choose version** reads the newest `v*` tag and picks the next version
+   (patch by default). `versionCode` is `major * 1000000 + minor * 1000 + patch`,
+   so it always increases. [`stamp-version.sh`](.github/stamp-version.sh) writes
+   both into the Android and desktop builds for that run only; the repository
+   files are not rewritten.
+2. **Tests** run in parallel: Android unit tests, lint and debug build; the
+   provisioning server on Python 3.10 and 3.12 (Ubuntu and Windows); a real
+   WireGuard integration test in a network namespace; the Windows desktop build
+   with native DNS, WireGuard and Xray/Wintun integration; Linux desktop tests
+   and native network tests on Ubuntu 24.04 and 26.04.
+3. **Sign, tag and publish** builds the universal and per-ABI APKs with the
+   release key from repository secrets, checks every APK's signing certificate
+   against the pinned SHA-256 digest, creates the `v<version>` tag on the tested
+   commit and publishes the APKs and desktop packages with generated notes.
+
+Runs on `main` queue instead of overlapping, so two pushes never claim the same
+version. [Signing secrets](keystore/README.md) · [Pipeline runs](https://github.com/WhiteDNS/whitegame/actions/workflows/pipeline.yml)
 ## Networking and measurements
 
-- **Speed and config tests.** The app measures download, upload, latency, and
-  jitter using Cloudflare's public speed-test endpoints. Isolated config speed
-  tests use Xray for Xray profiles and for an authenticated userspace WireGuard
-  tunnel. WireGuard needs an internet route in `AllowedIPs` and an endpoint for
-  every peer. Disconnect the active WhiteGame tunnel before running isolated
-  config tests. To measure AmneziaWG, connect the profile and open
-  **Network → Speed**. [Cloudflare Speed Test](https://speed.cloudflare.com/)
-  · [Xray WireGuard outbound](https://xtls.github.io/en/config/outbounds/wireguard.html)
+- **Network optimizer.** **Analyze network** sends eight probes over the app's
+  current network path, reports average, minimum and maximum latency and loss,
+  rates the connection and suggests a DNS resolver to apply. Game-specific route
+  comparisons live in **Network → Games**.
 - **Game and DNS tests.** Android checks installed packages against built-in
   game catalogs and can enrich matches with Google Play metadata. Desktop
   scans installed Steam titles and, on Windows,
@@ -131,7 +138,7 @@ from developer machines. [CI results](https://github.com/WhiteDNS/whitegame/acti
 | [Android UI](app/src/main/java/com/whitegame/app/ui) | Compose screens, components, and theme |
 | [JNI shim](app/src/main/java/org/amnezia/awg) | The native engine uses this package and class name for its JNI symbols. |
 | [Android native libraries](app/src/main/jniLibs) · [Xray AAR](app/libs/libv2ray.aar) | Prebuilt WireGuard and AmneziaWG libraries and AndroidLibXrayLite |
-| [Desktop](desktop) | Kotlin/Swing app, system network integration, desktop tests, and packaging scripts |
+| [Desktop](desktop) | Compose Multiplatform app, Windows and Linux network integration, desktop tests, and packaging scripts |
 | [Provisioning server](server) | WireGuard enrollment API, tests, and Linux deployment configuration |
 
 ## Third-party code

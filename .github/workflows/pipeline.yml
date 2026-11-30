@@ -6,8 +6,17 @@ name: Pipeline
 on:
   push:
     branches: [main]
+    # Docs-only pushes change nothing users install, so they neither test nor release.
+    paths-ignore:
+      - '**.md'
+      - 'docs/**'
+      - '.github/ISSUE_TEMPLATE/**'
   pull_request:
     branches: [main]
+    paths-ignore:
+      - '**.md'
+      - 'docs/**'
+      - '.github/ISSUE_TEMPLATE/**'
   workflow_dispatch:
     inputs:
       bump:
