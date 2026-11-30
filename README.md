@@ -25,7 +25,7 @@ Most VPN apps connect you and hope for the best. WhiteGame measures first: it
 compares your saved tunnels, DNS resolvers and relay paths against the servers of
 the games you play, then keeps the connection healthy while you are in a match.
 
-| | |
+| Feature | What it does |
 | --- | --- |
 | **Three engines, one app** | WireGuard, AmneziaWG (junk packets, header obfuscation and I1–I5 signature packets) and Xray (VLESS, VMess, Trojan, Shadowsocks). Import a `.conf` file, a `wireguard://` link or a subscription URL; export any WireGuard profile as a file or QR code. |
 | **Live ping that follows your game** | Pick a game with **Follow in match** and the live ping samples that game's servers through the tunnel every 2 seconds, in the app and in the notification. |
