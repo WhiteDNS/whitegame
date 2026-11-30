@@ -19,6 +19,8 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.material.icons.Icons
+import androidx.compose.material3.Icon
+import androidx.compose.foundation.layout.size
 import androidx.compose.material.icons.outlined.ContentCopy
 import androidx.compose.material.icons.outlined.DeleteSweep
 import androidx.compose.runtime.Composable
@@ -157,10 +159,19 @@ fun SettingsScreen(vm: ConnectionViewModel = hiltViewModel()) {
                     Text(tr(info.error), color = Trace2, style = Type.small,
                         modifier = Modifier.padding(horizontal = Space.lg, vertical = 10.dp))
                 } else if (info != null) {
-                    Hairline()
-                    DataRow("Proxy server", info.addresses.joinToString("\n").ifEmpty { tr("Join Wi-Fi or turn on hotspot") })
-                    Hairline()
-                    DataRow("Port", info.port.toString())
+                    // One row per reachable address, ready to copy into a PC, console or router.
+                    if (info.addresses.isEmpty()) {
+                        Hairline()
+                        DataRow("Proxy server", tr("Join Wi-Fi or turn on hotspot"))
+                    }
+                    info.addresses.forEach { address ->
+                        Hairline()
+                        DataRow(
+                            "Proxy server", "$address:${info.port}",
+                            onClick = { copyToClipboard(context, "Proxy", "$address:${info.port}") },
+                            trailing = { Icon(Icons.Outlined.ContentCopy, tr("Copy proxy address"), Modifier.size(16.dp), tint = Trace3) }
+                        )
+                    }
                     Hairline()
                     DataRow("Devices using it", info.clients.toString())
                 } else if (vm.share) {
@@ -171,7 +182,7 @@ fun SettingsScreen(vm: ConnectionViewModel = hiltViewModel()) {
                 if (vm.share) {
                     Hairline()
                     Text(
-                        "PlayStation: Settings › Network › Set Up Internet Connection › your network › Advanced Settings › Proxy Server › Use, then enter the address and port above. Xbox has no proxy setting: use the desktop app's sharing. Store, login, chat and downloads go through the tunnel; game traffic over UDP does not.",
+                        "Enter one address above as the proxy on the device. PC (Windows): Settings › Network & internet › Proxy › Manual proxy setup. PlayStation: Settings › Network › Set Up Internet Connection › your network › Advanced Settings › Proxy Server › Use. Xbox has no proxy setting: use the desktop app's sharing. Router: only models with an HTTP proxy option can use it. Store, login, chat and downloads go through the tunnel; game traffic over UDP does not.",
                         color = Trace3, style = Type.small,
                         modifier = Modifier.padding(horizontal = Space.lg, vertical = 10.dp)
                     )

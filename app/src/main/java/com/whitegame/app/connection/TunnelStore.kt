@@ -36,7 +36,7 @@ data class SavedTunnel(
         if (isXray) parseXray() else parse()
         null
     } catch (e: Exception) {
-        e.message ?: "invalid"
+        e.message ?: e.javaClass.simpleName
     }
 }
 

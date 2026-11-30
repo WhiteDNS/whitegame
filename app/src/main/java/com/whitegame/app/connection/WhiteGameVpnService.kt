@@ -221,7 +221,8 @@ class WhiteGameVpnService : VpnService() {
             resolved[host] = addr
         }
 
-        val uapi = try {
+        // Off the main thread: the WARP relay connects a UDP socket, which Android forbids there.
+        val uapi = try { withContext(Dispatchers.IO) {
             val enginePeers = config.peers.map { peer ->
                 if (peer.reserved.isEmpty()) peer else {
                     val endpoint = peer.endpoint ?: throw ConfigException("Reserved peer is missing Endpoint")
@@ -236,8 +237,9 @@ class WhiteGameVpnService : VpnService() {
             config.copy(peers = enginePeers).toUapi {
                 if (it == "127.0.0.1") InetAddress.getByName(it) else resolved[it]
             }
-        } catch (e: Exception) {
-            fail(tr("Config error: %s", tr(e.message ?: "invalid")))
+        } } catch (e: Exception) {
+            Log.w(TAG, "tunnel setup failed", e)
+            fail(tr("Config error: %s", tr(e.message ?: e.javaClass.simpleName)))
             return
         }
 

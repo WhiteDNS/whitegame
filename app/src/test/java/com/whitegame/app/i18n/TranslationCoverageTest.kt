@@ -82,7 +82,7 @@ class TranslationCoverageTest {
             "WireGuard", "AmneziaWG", "Xray", "Jc", "Jmin", "Jmax", "HeaderProtectionKey", "ContentPaddingAddition",
             "RekeyAfterTime", "RekeyTimeout", "RejectAfterTime", "KeepaliveTimeout", "MaxHandshakeAttempts",
             "RandomTrailers", "DisableCookies", "PublicKey", "AllowedIPs", "PersistentKeepalive", "PrivateKey", "HH:mm:ss",
-            "400 Bad Request", "403 Forbidden", "502 Bad Gateway", "Wintun",
+            "400 Bad Request", "403 Forbidden", "502 Bad Gateway", "Wintun", "Ctrl", "Enter", "Proxy", "Shecan, 1.1.1.1…",
             "PresharedKey", "Interface", "ListenPort", "Reserved", "IncludedApplications", "ExcludedApplications",
             "DnsForwarder", "DNS ", "WhiteGameVpn", "XrayVpn", "%.1f GB", "%.1f MB", "%.0f KB", "%.1f MiB", "%.1f KiB",
             "ForceIPv4v6", "ForceIPv4", "ForceIPv6", "Shecan", "Cloudflare", "Google", "Mobile Legends", "Free Fire",

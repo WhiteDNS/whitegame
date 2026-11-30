@@ -310,8 +310,26 @@ internal val PERSIAN_ANDROID_MORE: Map<String, String> = mapOf(
     "Port" to "پورت",
     "Devices using it" to "دستگاه‌های متصل",
     "Join Wi-Fi or turn on hotspot" to "به وای‌فای وصل شوید یا هات‌اسپات را روشن کنید",
-    "PlayStation: Settings › Network › Set Up Internet Connection › your network › Advanced Settings › Proxy Server › Use, then enter the address and port above. Xbox has no proxy setting: use the desktop app's sharing. Store, login, chat and downloads go through the tunnel; game traffic over UDP does not." to
-        "پلی‌استیشن: Settings › Network › Set Up Internet Connection › شبکه شما › Advanced Settings › Proxy Server › Use، سپس آدرس و پورت بالا را وارد کنید. ایکس‌باکس تنظیم پراکسی ندارد: از اشتراک‌گذاری نسخه دسکتاپ استفاده کنید. فروشگاه، ورود، چت و دانلودها از تونل می‌گذرند؛ ترافیک UDP بازی نمی‌گذرد.",
+    "Enter one address above as the proxy on the device. PC (Windows): Settings › Network & internet › Proxy › Manual proxy setup. PlayStation: Settings › Network › Set Up Internet Connection › your network › Advanced Settings › Proxy Server › Use. Xbox has no proxy setting: use the desktop app's sharing. Router: only models with an HTTP proxy option can use it. Store, login, chat and downloads go through the tunnel; game traffic over UDP does not." to
+        "یکی از آدرس‌های بالا را به‌عنوان پراکسی در دستگاه وارد کنید. رایانه (ویندوز): Settings › Network & internet › Proxy › Manual proxy setup. پلی‌استیشن: Settings › Network › Set Up Internet Connection › شبکه شما › Advanced Settings › Proxy Server › Use. ایکس‌باکس تنظیم پراکسی ندارد: از اشتراک‌گذاری نسخه دسکتاپ استفاده کنید. مودم/روتر: فقط مدل‌هایی که گزینه پراکسی HTTP دارند. فروشگاه، ورود، چت و دانلودها از تونل می‌گذرند؛ ترافیک UDP بازی نمی‌گذرد.",
+    "Copy proxy address" to "کپی آدرس پراکسی",
+
+    // Desktop interface (Compose)
+    "What the tunnel is doing right now." to "تونل همین حالا چه می‌کند.",
+    "State" to "وضعیت",
+    "No events yet. Connect to populate this." to "هنوز رویدادی نیست. برای پر شدن این بخش وصل شوید.",
+    "Ready when you are" to "هر وقت آماده‌اید",
+    "Connection failed" to "اتصال ناموفق بود",
+    "Tap to connect" to "برای اتصال بزنید",
+    "Tap to disconnect" to "برای قطع اتصال بزنید",
+    "or press" to "یا بزنید",
+    "Following" to "در حال دنبال کردن",
+    "HTTPS delay" to "تأخیر HTTPS",
+    "Replace" to "جایگزینی",
+    "Saved tunnel profiles will appear here." to "پروفایل‌های ذخیره‌شده تونل اینجا نمایش داده می‌شوند.",
+    "Applies to this PC, or to the tunnel while one is connected" to "روی این رایانه اعمال می‌شود، یا روی تونل وقتی وصل است",
+    "Create a profile from your own server or Cloudflare WARP" to "از سرور خودتان یا Cloudflare WARP پروفایل بسازید",
+    "Leave blank for the built-in catalog" to "برای فهرست داخلی خالی بگذارید",
     "Console sharing on port %s" to "اشتراک با کنسول روی پورت %s",
     "Console sharing stopped" to "اشتراک با کنسول متوقف شد",
     "Console sharing stopped." to "اشتراک با کنسول متوقف شد.",

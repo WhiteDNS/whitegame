@@ -193,13 +193,6 @@ fun ConnectScreen(
             )
         }
 
-        AnimatedVisibility(vm.errorText.isNotBlank()) {
-            Column {
-                VSpace(Space.md)
-                Notice(vm.errorText, emphasis = true)
-            }
-        }
-
         VSpace(Space.xl)
         SectionHeader("Network optimizer", "Measure first, then choose a route")
         VSpace(Space.sm)
