@@ -84,14 +84,15 @@ class WindowsTunnels(directory: Path) : AutoCloseable {
         killSwitch: Boolean = false,
         autoReconnect: Boolean = true,
         preferredDns: List<String> = emptyList(),
-        share: String? = null
+        share: String? = null,
+        fragment: Boolean = false
     ) {
         require(share == null || (share.isNotBlank() && share.length <= 256 && share.none(Char::isISOControl))) {
             "Choose a valid adapter for console sharing."
         }
         val adapter = "WG" + UUID.randomUUID().toString().replace("-", "").take(10)
         val dnsServers = normalizeDns(preferredDns)
-        val backend = prepare(text, adapter, dnsServers, killSwitch)
+        val backend = prepare(text, adapter, dnsServers, killSwitch, fragment)
         disconnect()
         val manifest = JSONObject()
             .put("kind", backend.kind).put("name", name).put("adapter", adapter)
@@ -172,14 +173,14 @@ class WindowsTunnels(directory: Path) : AutoCloseable {
 
     private data class Backend(val kind: String, val executable: Path, val payload: String)
 
-    private fun prepare(text: String, adapter: String, dnsServers: List<String>, killSwitch: Boolean): Backend {
+    private fun prepare(text: String, adapter: String, dnsServers: List<String>, killSwitch: Boolean, fragment: Boolean): Backend {
         if (XrayConfig.looksLikeXray(text)) {
             val profile = XrayConfig.parse(text)
             if (profile.protocol.lowercase() in setOf("freedom", "blackhole", "dns", "loopback")) {
                 throw ConfigException("This config has no tunnel outbound.")
             }
             val routes = listOf("0.0.0.0/0", "::/0")
-            return xrayBackend(profile, adapter, tunnelDns(dnsServers, emptyList(), fullTunnel = true), routes, killSwitch, wireGuard = false)
+            return xrayBackend(profile, adapter, tunnelDns(dnsServers, emptyList(), fullTunnel = true), routes, killSwitch, wireGuard = false, fragment = fragment)
         }
 
         val config = AwgConfig.parse(text)
@@ -205,13 +206,13 @@ class WindowsTunnels(directory: Path) : AutoCloseable {
 
     private fun xrayBackend(
         profile: XrayConfig.Parsed, adapter: String, dns: List<String>, routes: List<String>,
-        killSwitch: Boolean, wireGuard: Boolean
+        killSwitch: Boolean, wireGuard: Boolean, fragment: Boolean = false
     ): Backend {
         val executable = WindowsEngines.xray()
         check(Files.isRegularFile(executable.resolveSibling("wintun.dll"))) {
             "Xray device-wide routing requires the Windows Wintun DLL next to xray.exe."
         }
-        return Backend("xray", executable, windowsXrayConfig(profile, adapter, dns, routes, killSwitch, wireGuard))
+        return Backend("xray", executable, windowsXrayConfig(profile, adapter, dns, routes, killSwitch, wireGuard, fragment))
     }
 
     private fun start(session: Path, manifest: JSONObject, executable: Path?, payload: String?) {
@@ -396,10 +397,10 @@ internal fun windowsWireGuardConfig(config: AwgConfig, killSwitch: Boolean): Awg
 
 internal fun windowsXrayConfig(
     profile: XrayConfig.Parsed, adapter: String, dns: List<String>, routes: List<String>,
-    killSwitch: Boolean, wireGuard: Boolean
+    killSwitch: Boolean, wireGuard: Boolean, fragment: Boolean = false
 ): String {
     val servers = dns.ifEmpty { listOf("1.1.1.1") }
-    val root = JSONObject(XrayConfig.tunConfig(profile, servers))
+    val root = JSONObject(XrayConfig.tunConfig(profile, servers, fragment = fragment))
     val tun = root.getJSONArray("inbounds").getJSONObject(0).getJSONObject("settings")
     tun.put("name", adapter)
         .put("gateway", JSONArray(listOf("198.18.0.1/30", "fd01:7767::1/64")))

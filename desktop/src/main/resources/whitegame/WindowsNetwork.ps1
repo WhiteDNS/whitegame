@@ -271,8 +271,50 @@ function Read-AppliedDns($snapshot) {
     $manifest.servers | Where-Object { [Net.IPAddress]::Parse($_).ToString() -in $verified }
 }
 
+$nrptComment = 'WhiteGame DNS override'
+
+function Remove-WhiteGameNrpt {
+    # Every rule WhiteGame made, including one left behind by a session that crashed.
+    Get-DnsClientNrptRule -ErrorAction SilentlyContinue | Where-Object { $_.Comment -eq $nrptComment } |
+        ForEach-Object { Remove-DnsClientNrptRule -Name $_.Name -Force -ErrorAction Stop }
+}
+
+function Set-WhiteGameNrpt($servers) {
+    Remove-WhiteGameNrpt
+    # One policy rule for every name ('.'): the chosen resolvers win over each adapter's own DNS,
+    # including IPv6 resolvers the router hands out, which an IPv4-only change leaves active.
+    Add-DnsClientNrptRule -Namespace '.' -NameServers $servers -Comment $nrptComment -ErrorAction Stop | Out-Null
+    Clear-DnsClientCache
+}
+
+function Test-WhiteGameNrpt($servers) {
+    $rule = Get-DnsClientNrptRule -ErrorAction SilentlyContinue | Where-Object { $_.Comment -eq $nrptComment } | Select-Object -First 1
+    if (!$rule) { return $false }
+    if ($null -eq $servers) { return $true }
+    return ((Dns-ServerList $rule.NameServers) -join ',') -eq ($servers -join ',')
+}
+
+function Test-WhiteGameTunnel {
+    [bool](Get-NetAdapter -IncludeHidden -ErrorAction SilentlyContinue |
+        Where-Object { $_.Name -cmatch '^WG[0-9a-f]{10}$' -and $_.Status -eq 'Up' })
+}
+
+function Sync-WhiteGameNrpt($servers) {
+    # A connected tunnel brings its own DNS, which the rule would override: step aside until it closes.
+    if (Test-WhiteGameTunnel) {
+        if (Test-WhiteGameNrpt $null) { Remove-WhiteGameNrpt; Clear-DnsClientCache }
+    } elseif (!(Test-WhiteGameNrpt $servers)) {
+        Set-WhiteGameNrpt $servers
+    }
+}
+
 function Restore-Dns {
-    if (!(Test-Path -LiteralPath $dnsPath -PathType Leaf)) { return }
+    $nrptFailure = $null
+    try { Remove-WhiteGameNrpt } catch { $nrptFailure = 'Windows did not remove the DNS policy rule. ' + $_.Exception.Message }
+    if (!(Test-Path -LiteralPath $dnsPath -PathType Leaf)) {
+        if ($nrptFailure) { throw $nrptFailure }
+        return
+    }
     # Windows PowerShell emits a JSON array as one object on the pipeline.
     $changes = ConvertFrom-Json -InputObject ([IO.File]::ReadAllText($dnsPath, $encoding))
     $allAdapters = @(Get-NetAdapter -IncludeHidden)
@@ -303,6 +345,7 @@ function Restore-Dns {
         } catch { $restoreFailures += $_.Exception.Message }
     }
     Clear-DnsClientCache
+    if ($nrptFailure) { $restoreFailures += $nrptFailure }
     if ($restoreFailures.Count) { throw ($restoreFailures -join ' ') }
 }
 
@@ -386,18 +429,24 @@ try {
         $ownsSession = $true
         if ($kind -eq 'dns') {
             $dnsSnapshot = @(Save-And-ApplyDns)
+            $policyServers = @(Dns-ServerList $manifest.servers)
+            # The policy rule is what makes the choice stick; without it IPv6 resolvers keep answering.
+            # A Windows build without NRPT still gets the adapter change, and the status says so.
+            $policy = $true
+            try { Sync-WhiteGameNrpt $policyServers } catch { $policy = $false }
             $applied = @(Read-AppliedDns $dnsSnapshot)
             if (Keep-Running) {
                 if ($applied.Count -ne $manifest.servers.Count) { throw 'Windows did not apply all selected DNS addresses.' }
-                Write-Status 'running' 'Windows DNS override is active.' @{ dns = $applied }
+                Write-Status 'running' 'Windows DNS override is active.' @{ dns = $applied; policy = $policy }
             }
             while (Keep-Running) {
                 Start-Sleep -Seconds 2
                 if (!(Keep-Running)) { break }
+                if ($policy) { try { Sync-WhiteGameNrpt $policyServers } catch { } }
                 $applied = @()
                 try { $applied = @(Read-AppliedDns $dnsSnapshot) } catch { }
                 if ($applied.Count -ne $manifest.servers.Count) { $applied = @() }
-                Write-Status 'running' 'Windows DNS override session' @{ dns = $applied }
+                Write-Status 'running' 'Windows DNS override session' @{ dns = $applied; policy = $policy }
             }
         } else {
             $data = [IO.File]::ReadAllBytes((Join-Path $session ($adapter + $suffix)))

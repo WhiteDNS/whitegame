@@ -110,10 +110,6 @@ internal fun StatusPage(page: PageContext) {
             )
         })
     }
-    if (state.profiles.isEmpty() && !state.recoveryRequired) Card {
-        CardHeader("No tunnels yet", "Add a WireGuard, AmneziaWG or Xray config. Paste a profile or import one from a file.")
-        Row { UiButton("Add a tunnel", { page.navigate(DesktopPage.TUNNELS, DesktopNetworkTab.DNS) }, kind = ButtonKind.Primary, icon = Glyph.Plus) }
-    }
     Card {
         CardHeader("Network optimizer", "Measure first, then choose a route") {
             UiButton("Analyze network", { page.dispatch(DesktopAction.AnalyzeNetwork) }, enabled = page.idle, size = ButtonSize.Small, icon = Glyph.Activity)
@@ -333,7 +329,11 @@ internal fun DnsPage(page: PageContext) {
         KeyValues(buildList {
             add(DesktopField(if (state.phase.isLive) "Tunnel DNS" else "DNS override", summary))
             if (skipped.isNotEmpty()) add(DesktopField("Local DNS unavailable through the tunnel", skipped.joinToString(", ")))
+            state.dnsInterception?.takeIf { it.intercepted && !state.phase.isLive }?.answeredBy?.let { add(DesktopField("Answered by your network", it)) }
         })
+        if (state.dnsInterception?.intercepted == true && !state.phase.isLive) {
+            Notice("Your network answers every DNS query itself, so the selected DNS cannot take effect. Connect a tunnel to use your own DNS.")
+        }
         UiField(manualDns, { manualDns = it; drafts.manualDns = it }, label = "Primary and secondary DNS",
             placeholder = "1.1.1.1, 8.8.8.8", enabled = page.idle)
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -555,6 +555,9 @@ internal fun SettingsPage(page: PageContext) {
         Divider()
         SwitchRow("Competitive mode", "Faster drop detection and a 15 s keepalive for WireGuard tunnels",
             state.competitive, { page.dispatch(DesktopAction.Competitive(it)) })
+        Divider()
+        SwitchRow("Bypass SNI filtering", "Splits the first TLS packet of Xray configs so filters cannot read the server name (TLS fragment)",
+            state.tlsFragment, { page.dispatch(DesktopAction.TlsFragment(it)) })
         Divider()
         SwitchRow("Auto-reconnect", null, state.autoReconnect, { page.dispatch(DesktopAction.AutoReconnect(it)) })
         if (!DesktopPlatform.linux) {

@@ -406,4 +406,11 @@ internal val PERSIAN_DESKTOP: Map<String, String> = mapOf(
     "Updating the network service failed." to "به‌روزرسانی سرویس شبکه ناموفق بود.",
     "Windows administrator approval was declined." to "اجازهٔ مدیر ویندوز داده نشد.",
     "Windows did not start the installer." to "ویندوز نصب‌کننده را اجرا نکرد.",
+    "Checking whether this network redirects DNS…" to "در حال بررسی اینکه شبکه DNS را منحرف می‌کند یا نه…",
+    "This network answers every DNS query itself (%s); the selected DNS cannot take effect" to "این شبکه خودش به همهٔ درخواست‌های DNS پاسخ می‌دهد (%s)؛ DNS انتخاب‌شده اثری ندارد",
+    "Your network answers every DNS query itself, so the selected DNS cannot take effect. Connect a tunnel to use your own DNS." to "شبکهٔ شما خودش به همهٔ درخواست‌های DNS پاسخ می‌دهد، برای همین DNS انتخاب‌شده اثری ندارد. برای استفاده از DNS دلخواه، یک تونل وصل کنید.",
+    "Answered by your network" to "پاسخ‌دهنده: شبکهٔ شما",
+    "Bypass SNI filtering" to "عبور از فیلترینگ SNI",
+    "Splits the first TLS packet of Xray configs so filters cannot read the server name (TLS fragment)" to "اولین بستهٔ TLS کانفیگ‌های Xray را تکه‌تکه می‌فرستد تا فیلتر نتواند نام سرور را بخواند (TLS fragment)",
+    "TLS fragment applies on the next connection." to "TLS fragment از اتصال بعدی اعمال می‌شود.",
 )

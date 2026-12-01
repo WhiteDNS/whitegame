@@ -24,7 +24,7 @@ internal class LinuxNetwork : DesktopNetwork {
     }
 
     @Synchronized
-    override fun connect(name: String, text: String, killSwitch: Boolean, autoReconnect: Boolean, preferredDns: List<String>, share: String?) {
+    override fun connect(name: String, text: String, killSwitch: Boolean, autoReconnect: Boolean, preferredDns: List<String>, share: String?, fragment: Boolean) {
         require(share == null || (share.matches(LINK) && !share.startsWith("wg"))) { "Choose a valid adapter for console sharing." }
         require(!XrayConfig.looksLikeXray(text)) { "On Linux, Xray profiles can be tested in Network → Configs. Device-wide Xray is available on Windows." }
         val profile = AwgConfig.parse(text)

@@ -82,6 +82,8 @@ class ConnectionViewModel @Inject constructor(
         private set
     var competitive by mutableStateOf(false)
         private set
+    var tlsFragment by mutableStateOf(true)
+        private set
     var pingTarget by mutableStateOf(PingTarget.DEFAULT)
         private set
     var share by mutableStateOf(false)
@@ -159,6 +161,7 @@ class ConnectionViewModel @Inject constructor(
         viewModelScope.launch { tunnel.autoReconnect.collectLatest { autoReconnect = it } }
         viewModelScope.launch { tunnel.failover.collectLatest { failover = it } }
         viewModelScope.launch { tunnel.competitive.collectLatest { competitive = it } }
+        viewModelScope.launch { tunnel.tlsFragment.collectLatest { tlsFragment = it } }
         viewModelScope.launch { tunnel.pingTarget.collectLatest { pingTarget = it } }
         viewModelScope.launch { tunnel.share.collectLatest { share = it } }
         viewModelScope.launch { tunnel.shareInfo.collectLatest { shareInfo = it } }
@@ -190,6 +193,7 @@ class ConnectionViewModel @Inject constructor(
     fun updateAutoReconnect(v: Boolean) = tunnel.setAutoReconnect(v)
     fun updateFailover(v: Boolean) = tunnel.setFailover(v)
     fun updateCompetitive(v: Boolean) = tunnel.setCompetitive(v)
+    fun updateTlsFragment(v: Boolean) = tunnel.setTlsFragment(v)
 
     fun trackGame(game: GameInfo) = tunnel.setPingTarget(PingTarget(game.name, game.hosts))
     fun resetPingTarget() = tunnel.setPingTarget(null)

@@ -95,6 +95,10 @@ class TunnelController @Inject constructor(
     private val _competitive = MutableStateFlow(false)
     val competitive: StateFlow<Boolean> = _competitive.asStateFlow()
 
+    /** TLS fragment for Xray configs, so SNI filtering cannot read the server name. On by default. */
+    private val _tlsFragment = MutableStateFlow(true)
+    val tlsFragment: StateFlow<Boolean> = _tlsFragment.asStateFlow()
+
     /**
      * The DNS the user applied this session. It lives only as long as the app: closing the app
      * hands DNS back to Android, so it is deliberately not persisted.
@@ -135,6 +139,7 @@ class TunnelController @Inject constructor(
         _autoReconnect.value = prefs.getBoolean("auto_reconnect", true)
         _failover.value = prefs.getBoolean("failover", true)
         _competitive.value = prefs.getBoolean("competitive", false)
+        _tlsFragment.value = prefs.getBoolean("tlsFragment", true)
         _share.value = prefs.getBoolean("share", false)
         scope.launch { _state.collect { syncShare() } }
         val targetHosts = prefs.getString("ping_target_hosts", null)?.split('\n')?.filter { it.isNotBlank() }.orEmpty()
@@ -479,6 +484,11 @@ class TunnelController @Inject constructor(
         prefs.edit().putBoolean("failover", v).apply()
     }
 
+    fun setTlsFragment(v: Boolean) {
+        _tlsFragment.value = v
+        prefs.edit().putBoolean("tlsFragment", v).apply()
+    }
+
     fun setCompetitive(v: Boolean) {
         _competitive.value = v
         prefs.edit().putBoolean("competitive", v).apply()
@@ -625,7 +635,7 @@ class TunnelController @Inject constructor(
         try {
             if (tunnel.isXray) {
                 val dns = _preferredDns.value?.split(",")?.map { it.trim() }?.filter { it.isNotEmpty() }.orEmpty()
-                XrayBridge.connect(context, tunnel.id, tunnel.name, tunnel.parseXray(), dns)
+                XrayBridge.connect(context, tunnel.id, tunnel.name, tunnel.parseXray(), dns, fragment = _tlsFragment.value)
             } else {
                 val intent = WhiteGameVpnService.connectIntent(
                     context, tunnelId, _killSwitch.value, _preferredDns.value, _competitive.value,

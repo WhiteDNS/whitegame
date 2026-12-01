@@ -18,6 +18,8 @@ class WindowsDnsRestoreTest {
         assertEquals("192.0.2.53", result.getString("dhcp"))
         assertEquals(java.net.InetAddress.getByName("2620:fe::fe"), java.net.InetAddress.getByName(result.getString("static")))
         assertEquals("9.9.9.9", result.getString("independent"))
+        // Restoring removes WhiteGame's DNS policy rule and leaves other programs' rules alone.
+        assertEquals("[\"{theirs}\"]", result.getJSONArray("nrpt").toString())
     }
 
     @Test
@@ -57,7 +59,8 @@ class WindowsDnsRestoreTest {
                 foreach (${'$'}function in ${'$'}ast.FindAll({
                     param(${'$'}node)
                     ${'$'}node -is [Management.Automation.Language.FunctionDefinitionAst] -and
-                        ${'$'}node.Name -in @('Dns-ServerList', 'Get-DnsChanges', 'Save-And-ApplyDns', 'Read-AppliedDns', 'Restore-Dns')
+                        ${'$'}node.Name -in @('Dns-ServerList', 'Get-DnsChanges', 'Save-And-ApplyDns', 'Read-AppliedDns', 'Restore-Dns',
+                            'Remove-WhiteGameNrpt', 'Set-WhiteGameNrpt', 'Test-WhiteGameNrpt')
                 }, ${'$'}false)) {
                     . ([ScriptBlock]::Create(${'$'}function.Extent.Text))
                 }
@@ -106,6 +109,14 @@ class WindowsDnsRestoreTest {
                 }
                 function Clear-DnsClientCache {}
                 function Keep-Running { ${'$'}true }
+                # A rule from an earlier WhiteGame session and one from another VPN, which must survive.
+                ${'$'}nrptComment = 'WhiteGame DNS override'
+                ${'$'}script:nrpt = @(
+                    [PSCustomObject]@{ Name = '{ours}'; Comment = ${'$'}nrptComment; Namespace = '.'; NameServers = @('203.0.113.53') }
+                    [PSCustomObject]@{ Name = '{theirs}'; Comment = 'Other VPN'; Namespace = '.corp'; NameServers = @('10.0.0.53') }
+                )
+                function Get-DnsClientNrptRule { ${'$'}script:nrpt }
+                function Remove-DnsClientNrptRule([string]${'$'}Name, [switch]${'$'}Force) { ${'$'}script:nrpt = @(${'$'}script:nrpt | Where-Object Name -ne ${'$'}Name) }
 
                 ${'$'}failure = ''
                 ${'$'}verified = @()
@@ -123,7 +134,8 @@ class WindowsDnsRestoreTest {
                 }
                 Restore-Dns
                 @{ calls = ${'$'}requests; dhcp = ${'$'}effective[10][0]; static = ${'$'}effective[11][0]; independent = ${'$'}effective[12][0];
-                    failure = ${'$'}failure; verified = ${'$'}verified; afterSwitch = ${'$'}afterSwitch } |
+                    failure = ${'$'}failure; verified = ${'$'}verified; afterSwitch = ${'$'}afterSwitch;
+                    nrpt = @(${'$'}script:nrpt | ForEach-Object { ${'$'}_.Name }) } |
                     ConvertTo-Json -Compress
             """.trimIndent()
             val command = Base64.getEncoder().encodeToString(script.toByteArray(Charsets.UTF_16LE))

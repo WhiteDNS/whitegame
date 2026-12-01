@@ -15,7 +15,7 @@ kotlin {
             "com/whitegame/desktop/**", "com/whitegame/app/network/RouteTlsPlatform.kt", "com/whitegame/app/i18n/**",
             "com/whitegame/app/log/**", "com/whitegame/app/connection/Failover.kt",
             "com/whitegame/app/connection/LivePing.kt", "com/whitegame/app/connection/RelayPath.kt",
-            "com/whitegame/app/network/PublicIp.kt", "com/whitegame/app/network/ConsoleProxy.kt",
+            "com/whitegame/app/network/PublicIp.kt", "com/whitegame/app/network/ConsoleProxy.kt", "com/whitegame/app/network/DnsInterception.kt",
             "com/whitegame/app/connection/ShareInfo.kt", "com/whitegame/app/connection/TunnelDns.kt"
         )
         kotlin.include(

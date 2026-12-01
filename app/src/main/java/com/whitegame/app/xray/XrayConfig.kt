@@ -77,7 +77,40 @@ object XrayConfig {
         .toString()
 
     /** Full-device tunnel: Xray's own TUN inbound reads the VpnService descriptor. */
-    fun tunConfig(p: Parsed, dns: List<String>, mtu: Int = 1500): String {
+    /**
+     * TLS fragment: the TLS ClientHello leaves in small pieces with short pauses, so filters that
+     * read the server name (SNI) from the first packet, common in Iran, cannot match it. Only TLS
+     * over TCP-based transports; Reality, QUIC, Hysteria and WireGuard are left alone.
+     * shortcut: uses Freedom's "fragment", deprecated in Xray 26 for streamSettings.finalmask.tcp;
+     * move once both bundled cores support the new form.
+     */
+    fun withTlsFragment(config: String): String {
+        val root = JSONObject(config)
+        val outbounds = root.optJSONArray("outbounds") ?: return config
+        var applied = false
+        for (i in 0 until outbounds.length()) {
+            val outbound = outbounds.optJSONObject(i) ?: continue
+            val stream = outbound.optJSONObject("streamSettings") ?: continue
+            if (stream.optString("security") != "tls") continue
+            if (stream.optString("network", "tcp").lowercase() in setOf("quic", "kcp", "mkcp", "hysteria")) continue
+            val sockopt = stream.optJSONObject("sockopt") ?: JSONObject().also { stream.put("sockopt", it) }
+            if (sockopt.has("dialerProxy")) continue
+            sockopt.put("dialerProxy", FRAGMENT_TAG)
+            applied = true
+        }
+        if (applied) outbounds.put(JSONObject().put("tag", FRAGMENT_TAG).put("protocol", "freedom")
+            .put("settings", JSONObject().put("fragment", JSONObject()
+                .put("packets", "tlshello").put("length", "50-100").put("interval", "10-20")))
+            .put("streamSettings", JSONObject().put("sockopt", JSONObject().put("tcpNoDelay", true))))
+        return if (applied) root.toString() else config
+    }
+
+    private const val FRAGMENT_TAG = "fragment"
+
+    fun tunConfig(p: Parsed, dns: List<String>, mtu: Int = 1500, fragment: Boolean = false): String =
+        tunConfigPlain(p, dns, mtu).let { if (fragment) withTlsFragment(it) else it }
+
+    private fun tunConfigPlain(p: Parsed, dns: List<String>, mtu: Int): String {
         val sniff = JSONObject()
             .put("enabled", true)
             .put("destOverride", JSONArray(listOf("http", "tls", "quic")))

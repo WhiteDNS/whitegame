@@ -11,6 +11,7 @@ import com.whitegame.app.connection.PingWindow
 import com.whitegame.app.connection.RelayPath
 import com.whitegame.app.log.EventLog
 import com.whitegame.app.network.ConsoleProxy
+import com.whitegame.app.network.DnsInterception
 import com.whitegame.app.network.PublicIp
 import com.whitegame.app.connection.ShareInfo
 import com.whitegame.app.connection.EnrollmentKey
@@ -70,6 +71,7 @@ internal class DesktopController(
         killSwitch = store.flag("killSwitch", false),
         failover = store.flag("failover", true),
         competitive = store.flag("competitive", false),
+        tlsFragment = store.flag("tlsFragment", true),
         shareAdapter = store.string("shareAdapter").ifBlank { null },
         lanProxy = store.flag("lanProxy", false),
         preferredDns = store.string("preferredDns").ifBlank { null },
@@ -179,6 +181,10 @@ internal class DesktopController(
                     if (state.phase.isLive) notice("Kill switch setting applies on the next connection.")
                 }
                 is DesktopAction.Failover -> preference("failover", action.enabled) { copy(failover = action.enabled) }
+                is DesktopAction.TlsFragment -> {
+                    preference("tlsFragment", action.enabled) { copy(tlsFragment = action.enabled) }
+                    if (state.phase.isLive) notice("TLS fragment applies on the next connection.")
+                }
                 is DesktopAction.Competitive -> {
                     preference("competitive", action.enabled) { copy(competitive = action.enabled) }
                     if (state.phase.isLive) notice("Competitive mode applies on the next connection.")
@@ -505,7 +511,8 @@ internal class DesktopController(
             pingWindow.clear()
             update { copy(activePath = path, pingProbe = null, pingStats = null, exit = null) }
             val share = state.shareAdapter
-            withContext(Dispatchers.IO) { tunnels.connect(profile.name, config, killSwitch, reconnect, dns, share) }
+            val fragment = state.tlsFragment
+            withContext(Dispatchers.IO) { tunnels.connect(profile.name, config, killSwitch, reconnect, dns, share, fragment) }
             lastAnswerAt = System.currentTimeMillis()
             update { copy(connectionSince = System.currentTimeMillis(), latencyHistory = emptyList()) }
             refreshSession()
@@ -602,7 +609,7 @@ internal class DesktopController(
     private fun lookUpExit(activeId: String?) {
         exitLookup = scope.launch {
             val exit = withContext(Dispatchers.IO) { runCatching { PublicIp.exit() }.getOrNull() } ?: return@launch
-            if (state.activeId == activeId && state.phase == DesktopPhase.CONNECTED) update { copy(exit = exit, publicIp = exit.ip) }
+            if (state.activeId == activeId && state.phase == DesktopPhase.CONNECTED) update { copy(exit = exit) }
         }
     }
 
@@ -777,6 +784,16 @@ internal class DesktopController(
                 EventLog.info(tr("DNS set to %s", resolver))
                 notice(tr("Using DNS %s.", resolver))
             }
+        }
+        if (throughTunnel) return
+        if (resolver == null) return update { copy(dnsInterception = null) }
+        // Applied is not the same as in effect: some networks answer port 53 themselves.
+        progress("Checking whether this network redirects DNS…")
+        val check = withContext(Dispatchers.IO) { DnsInterception.detect() }
+        update { copy(dnsInterception = check) }
+        if (check?.intercepted == true) {
+            EventLog.warn(tr("This network answers every DNS query itself (%s); the selected DNS cannot take effect", check.answeredBy.orEmpty()))
+            notice("Your network answers every DNS query itself, so the selected DNS cannot take effect. Connect a tunnel to use your own DNS.")
         }
     }
 

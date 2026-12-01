@@ -30,6 +30,7 @@ internal sealed interface DesktopAction {
     data class KillSwitch(val enabled: Boolean) : DesktopAction
     data class Failover(val enabled: Boolean) : DesktopAction
     data class Competitive(val enabled: Boolean) : DesktopAction
+    data class TlsFragment(val enabled: Boolean) : DesktopAction
     data object ClearLog : DesktopAction
     data class FollowGame(val id: String?) : DesktopAction
     data class SetRelay(val id: String, val address: String) : DesktopAction
@@ -140,6 +141,8 @@ internal data class DesktopState(
     val killSwitch: Boolean = false,
     val failover: Boolean = true,
     val competitive: Boolean = false,
+    /** Splits the TLS ClientHello of Xray configs so SNI filtering cannot read the server name. */
+    val tlsFragment: Boolean = true,
     val log: List<LogEntry> = emptyList(),
     val pingTarget: String = "Cloudflare",
     val pingProbe: String? = null,
@@ -171,7 +174,9 @@ internal data class DesktopState(
     /** Windows only: whether the WhiteGame network service is installed and running. */
     val networkService: String? = null,
     /** Where the connected tunnel comes out: the public IP and country Cloudflare sees. */
-    val exit: com.whitegame.app.network.PublicIp.Exit? = null
+    val exit: com.whitegame.app.network.PublicIp.Exit? = null,
+    /** Whether this network answers DNS queries itself, so no DNS setting can take effect; null until checked. */
+    val dnsInterception: com.whitegame.app.network.DnsInterception.Result? = null
 ) {
     val effectiveDns: List<String>
         get() = if (DesktopPlatform.linux) dnsAddressList(preferredDns).orEmpty() else windowsDns

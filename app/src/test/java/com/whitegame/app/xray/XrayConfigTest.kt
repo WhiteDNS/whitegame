@@ -101,4 +101,21 @@ class XrayConfigTest {
 
     private fun tlsSettings(outbound: JSONObject): JSONObject =
         outbound.getJSONObject("streamSettings").getJSONObject("tlsSettings")
+    @Test fun tlsFragmentSplitsTheClientHelloOfTlsConfigsOnly() {
+        val ws = XrayConfig.parse("vless://b1a12105-efa5-4e68-8b13-ea91833723d8@vpn.example.com:443?security=tls&sni=cdn.example.com&type=ws&host=cdn.example.com&path=%2F#ws")
+        val root = JSONObject(XrayConfig.tunConfig(ws, listOf("1.1.1.1"), fragment = true))
+        val outbounds = root.getJSONArray("outbounds")
+        val proxy = outbounds.getJSONObject(0)
+        assertEquals("fragment", proxy.getJSONObject("streamSettings").getJSONObject("sockopt").getString("dialerProxy"))
+        val fragment = (0 until outbounds.length()).map(outbounds::getJSONObject).single { it.optString("tag") == "fragment" }
+        assertEquals("freedom", fragment.getString("protocol"))
+        assertEquals("tlshello", fragment.getJSONObject("settings").getJSONObject("fragment").getString("packets"))
+
+        // Off by default, and never for configs without plain TLS.
+        assertFalse(XrayConfig.tunConfig(ws, listOf("1.1.1.1")).contains("dialerProxy"))
+        val plain = XrayConfig.parse("vless://b1a12105-efa5-4e68-8b13-ea91833723d8@vpn.example.com:80?security=none&type=tcp#plain")
+        assertFalse(XrayConfig.tunConfig(plain, listOf("1.1.1.1"), fragment = true).contains("\"fragment\""))
+        val reality = XrayConfig.parse("vless://b1a12105-efa5-4e68-8b13-ea91833723d8@vpn.example.com:443?security=reality&sni=www.example.com&pbk=Z84J2IelR9ch3k8VtlVhhs5ycBUlXA7wHBWcBrjqnAw&sid=6ba85179&type=tcp#reality")
+        assertFalse(XrayConfig.tunConfig(reality, listOf("1.1.1.1"), fragment = true).contains("dialerProxy"))
+    }
 }

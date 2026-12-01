@@ -208,7 +208,7 @@ internal class NetworkPipeServer(private val backend: WindowsTunnels) : AutoClos
             val profile = request.optString("profile")
             require(profile.isNotBlank() && profile.length <= WindowsService.MAX_MESSAGE / 2) { "Invalid tunnel profile." }
             backend.connect(name, profile, request.optBoolean("killSwitch"), request.optBoolean("reconnect", true),
-                strings(request.optJSONArray("dns")), request.optString("share").ifBlank { null })
+                strings(request.optJSONArray("dns")), request.optString("share").ifBlank { null }, request.optBoolean("fragment"))
             emptyMap()
         }
         "disconnect" -> { backend.disconnect(); emptyMap() }
@@ -288,10 +288,10 @@ internal fun windowsTunnelStatus(json: JSONObject): WindowsTunnelStatus = Window
 
 /** The app's network on Windows: every privileged change goes through the installed service. */
 internal class WindowsServiceNetwork : DesktopNetwork {
-    override fun connect(name: String, text: String, killSwitch: Boolean, autoReconnect: Boolean, preferredDns: List<String>, share: String?) {
+    override fun connect(name: String, text: String, killSwitch: Boolean, autoReconnect: Boolean, preferredDns: List<String>, share: String?, fragment: Boolean) {
         ensureService()
         call(JSONObject().put("op", "connect").put("name", name).put("profile", text).put("killSwitch", killSwitch)
-            .put("reconnect", autoReconnect).put("dns", JSONArray(preferredDns)).put("share", share))
+            .put("reconnect", autoReconnect).put("fragment", fragment).put("dns", JSONArray(preferredDns)).put("share", share))
     }
 
     override fun disconnect() {

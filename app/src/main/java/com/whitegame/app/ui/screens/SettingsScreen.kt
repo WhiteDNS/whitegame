@@ -101,6 +101,13 @@ fun SettingsScreen(vm: ConnectionViewModel = hiltViewModel()) {
                 )
                 Hairline()
                 ToggleRow(
+                    title = "Bypass SNI filtering",
+                    description = "Splits the first TLS packet of Xray configs so filters cannot read the server name (TLS fragment)",
+                    checked = vm.tlsFragment,
+                    onCheckedChange = vm::updateTlsFragment
+                )
+                Hairline()
+                ToggleRow(
                     title = "Reconnect automatically",
                     description = "Retries up to 3 times when the handshake goes stale",
                     checked = vm.autoReconnect,
