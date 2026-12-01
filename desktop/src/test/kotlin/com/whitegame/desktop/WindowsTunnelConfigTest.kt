@@ -30,6 +30,18 @@ class WindowsTunnelConfigTest {
     }
 
     @Test
+    fun xrayServerNameBecomesAnAddressButStaysTheTlsNameAndHost() {
+        val link = "vless://00000000-0000-0000-0000-000000000001@vpn.example.com:443?security=tls&type=ws&path=%2F#x"
+        val resolved = withServerAddress(com.whitegame.app.xray.XrayConfig.parse(link), "192.0.2.9").outbound
+        val server = resolved.getJSONObject("settings")
+        val address = server.optJSONArray("vnext")?.getJSONObject(0)?.getString("address") ?: server.getString("address")
+        assertEquals("192.0.2.9", address)
+        val stream = resolved.getJSONObject("streamSettings")
+        assertEquals("vpn.example.com", stream.getJSONObject("tlsSettings").getString("serverName"))
+        assertEquals("vpn.example.com", stream.getJSONObject("wsSettings").getString("host"))
+    }
+
+    @Test
     fun warpTunKeepsReservedBytesAndUsesConfiguredWindowsControls() {
         val warp = config.copy(peers = config.peers.map { it.copy(reserved = listOf(49, 132, 132)) })
         val profile = WireGuardProbe.forSpeedTest(warp)

@@ -191,10 +191,7 @@ class WhiteGameVpnService : VpnService() {
             return
         }
         // The tunnel carries the DNS choice itself; the DNS-only VPN would only be revoked.
-        val hadDnsMode = dnsForwarder != null
         stopDns(null)
-        // Sockets protected while Android is still tearing that VPN down never get replies.
-        if (hadDnsMode) delay(DNS_HANDOVER_MS)
         // Switching profiles while one is up must replace it, not be ignored.
         if (handle != -1) {
             Log.i(TAG, "replacing the running tunnel")
@@ -537,7 +534,6 @@ class WhiteGameVpnService : VpnService() {
     companion object {
         private const val TAG = "WhiteGameVpn"
         private const val DNS_RETRIES = 3
-        private const val DNS_HANDOVER_MS = 1000L
 
         const val ACTION_CONNECT = "com.whitegame.app.VPN_CONNECT"
         const val ACTION_DISCONNECT = "com.whitegame.app.VPN_DISCONNECT"

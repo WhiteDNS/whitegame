@@ -180,7 +180,9 @@ class WindowsTunnels(directory: Path) : AutoCloseable {
                 throw ConfigException("This config has no tunnel outbound.")
             }
             val routes = listOf("0.0.0.0/0", "::/0")
-            return xrayBackend(profile, adapter, tunnelDns(dnsServers, emptyList(), fullTunnel = true), routes, killSwitch, wireGuard = false, fragment = fragment)
+            // Resolved now, before the tunnel owns DNS: Xray cannot look its own server up through itself.
+            val resolved = withServerAddress(profile, resolvedEndpoint(profile.endpoint).let { AwgConfig.splitHostPort(it).first })
+            return xrayBackend(resolved, adapter, tunnelDns(dnsServers, emptyList(), fullTunnel = true), routes, killSwitch, wireGuard = false, fragment = fragment)
         }
 
         val config = AwgConfig.parse(text)
@@ -428,6 +430,32 @@ internal fun windowsXrayConfig(
 internal const val PHYSICAL_INTERFACE = "@whitegame-physical-interface@"
 
 /** host:port with the host resolved to an address (IPv4 preferred); unchanged if it cannot be resolved. */
+/**
+ * Points the outbound at [address] instead of its server name, which stays the TLS name and the
+ * transport's Host header so the server still sees the name it expects.
+ */
+internal fun withServerAddress(profile: XrayConfig.Parsed, address: String): XrayConfig.Parsed {
+    val host = profile.host
+    if (address == host) return profile
+    val outbound = JSONObject(profile.outbound.toString())
+    val settings = outbound.optJSONObject("settings") ?: return profile
+    // Links use the flat form; full JSON configs may still use vnext or servers.
+    val servers = listOf(settings) + listOf("vnext", "servers").mapNotNull { settings.optJSONArray(it)?.optJSONObject(0) }
+    servers.filter { it.optString("address") == host }.forEach { it.put("address", address) }
+    val stream = outbound.optJSONObject("streamSettings") ?: JSONObject().also { outbound.put("streamSettings", it) }
+    if (stream.optString("security") == "tls") {
+        val tls = stream.optJSONObject("tlsSettings") ?: JSONObject().also { stream.put("tlsSettings", it) }
+        if (tls.optString("serverName").isBlank()) tls.put("serverName", host)
+    }
+    val hostKey = mapOf("ws" to "wsSettings", "httpupgrade" to "httpupgradeSettings", "xhttp" to "xhttpSettings",
+        "splithttp" to "splithttpSettings")[stream.optString("network", profile.network).lowercase()]
+    if (hostKey != null) {
+        val transport = stream.optJSONObject(hostKey) ?: JSONObject().also { stream.put(hostKey, it) }
+        if (transport.optString("host").isBlank()) transport.put("host", host)
+    }
+    return profile.copy(outbound = outbound)
+}
+
 internal fun resolvedEndpoint(endpoint: String): String = runCatching {
     val (host, port) = AwgConfig.splitHostPort(endpoint)
     val addresses = InetAddress.getAllByName(host)

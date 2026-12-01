@@ -186,8 +186,7 @@ class TunnelController @Inject constructor(
                         _tunnelDnsServers.value = emptyList()
                         _connectedSince.value = null
                         _stats.value = TunnelStats()
-                        // Only the app's own Disconnect keeps DNS applied (see disconnect()); restarting
-                        // here fought outside stops and brought the VPN back after every Disconnect.
+                        // No VPN starts again on its own after a Disconnect, not even DNS-only mode.
                     }
 
                     is TunnelBus.Event.Failed -> {
@@ -564,17 +563,6 @@ class TunnelController @Inject constructor(
         }
     }
 
-    /** After a tunnel goes down, the DNS the user chose keeps applying system-wide. */
-    private fun resumeSystemDnsSoon() {
-        if (_preferredDns.value == null || VpnService.prepare(context) != null) return
-        dnsJob?.cancel()
-        dnsJob = scope.launch {
-            // Let the tunnel service finish stopping before the DNS-only VPN starts in it.
-            delay(1200)
-            if (!_state.value.isLive) startSystemDns()
-        }
-    }
-
     /** The app is closing: DNS goes back to Android's own. A live tunnel is left alone. */
     fun onAppClosed() {
         stopSystemDns()
@@ -690,7 +678,7 @@ class TunnelController @Inject constructor(
         _activeTunnel.value = null
         _connectedSince.value = null
         _stats.value = TunnelStats()
-        resumeSystemDnsSoon()
+        dnsJob?.cancel()
     }
 
     fun toggle(tunnelId: String) {
