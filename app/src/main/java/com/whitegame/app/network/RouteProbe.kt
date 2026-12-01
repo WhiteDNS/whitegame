@@ -76,6 +76,18 @@ object RouteProbe {
         return Result(failure = failure)
     }
 
+    /** Milliseconds for a TCP handshake to [host]:[port], one round trip like a ping; the DNS lookup is not counted. */
+    fun connectMs(host: String, port: Int = 443, timeoutMs: Int = 2000): Long? {
+        val address = runCatching { InetAddress.getByName(host) }.getOrNull() ?: return null
+        return runCatching {
+            Socket().use { socket ->
+                val started = System.nanoTime()
+                socket.connect(InetSocketAddress(address, port), timeoutMs)
+                ((System.nanoTime() - started) / 1_000_000L).coerceAtLeast(1)
+            }
+        }.getOrNull()
+    }
+
     /** Minimal SOCKS5 CONNECT with a domain name, so the proxy resolves it the way games would. */
     private fun socks5Connect(s: Socket, host: String, port: Int) {
         val out = s.getOutputStream()

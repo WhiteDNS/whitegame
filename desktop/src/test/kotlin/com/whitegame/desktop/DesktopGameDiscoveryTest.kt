@@ -14,6 +14,23 @@ class DesktopGameDiscoveryTest {
     @get:Rule val temp = TemporaryFolder()
 
     @Test
+    fun customGamesAreSavedMarkedAndMatchInstalledTitles() {
+        val game = WindowsCatalog.customGame("  Old Library Game ", "Login.Example-Game.com")
+        assertEquals(WindowsGame("oldlibrarygame", "Old Library Game", "Custom", listOf("login.example-game.com")), game)
+        for ((name, address) in listOf("" to "a.example", "Game" to "https://a.example", "Game" to "a.example:7777", "Game" to "")) {
+            assertTrue(runCatching { WindowsCatalog.customGame(name, address) }.isFailure)
+        }
+
+        val directory = temp.newFolder().toPath()
+        DesktopStore(directory).saveCustomGames(listOf(game))
+        assertEquals(listOf(game), DesktopStore(directory).customGames)
+
+        val shown = WindowsCatalog.presentGames(listOf(game), listOf(InstalledDesktopGame("Old Library Game", "Steam")), setOf(game.id))
+        val row = shown.single()
+        assertTrue(row.installed && row.canTest && row.custom)
+    }
+
+    @Test
     fun findsInstalledGamesAcrossLibrariesAndKeepsTitlesMissingFromTheCatalog() {
         val steam = temp.newFolder("Steam").toPath()
         val modernLibrary = temp.newFolder("Games on D").toPath()

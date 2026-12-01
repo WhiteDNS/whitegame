@@ -99,12 +99,14 @@ class WindowsNetworkIntegrationTest {
             AutoCloseable(client::disconnect).use {
                 client.connect("Windows WireGuard integration", config, autoReconnect = false)
                 adapter = tunnelAdapter(root)
-                assertTrue(client.status().connected)
+                assertEquals("running", client.status().phase)
                 await("authenticated WireGuard echo") { matchesEcho(remote, ready[2].toInt()) }
                 await("WireGuard handshake and bidirectional counters") {
                     val status = client.status()
                     status.lastHandshakeSeconds != null && (status.rxBytes ?: 0L) > 0 && (status.txBytes ?: 0L) > 0
                 }
+                // Connected only once the server has answered.
+                assertTrue(client.status().connected)
                 val service = "'WireGuardTunnel$" + adapter + "'"
                 assertEquals("yes", powerShell("if (Get-Service -Name $service -ErrorAction SilentlyContinue) { 'yes' }"))
             }

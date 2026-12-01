@@ -49,6 +49,26 @@ class WindowsTunnelConfigTest {
         assertEquals(listOf(49, 132, 132), outbound.getJSONObject("settings").getJSONArray("reserved").toList())
     }
 
+    @Test
+    fun wireGuardIsConnectedOnlyAfterTheFirstHandshake() {
+        val directory = java.nio.file.Files.createTempDirectory("wg-status")
+        val session = java.nio.file.Files.createDirectories(directory.resolve("windows-network/tunnel"))
+        fun status(kind: String, handshake: Long?): WindowsTunnelStatus {
+            java.nio.file.Files.writeString(session.resolve("session.json"), JSONObject().put("kind", kind).put("name", "Fixture").toString())
+            val state = JSONObject().put("phase", "running").put("detail", "Tunnel running")
+            if (handshake != null) state.put("handshake", handshake)
+            java.nio.file.Files.writeString(session.resolve("status.json"), state.toString())
+            return WindowsTunnels(directory).status()
+        }
+        val waiting = status("wireguard", null)
+        assertFalse(waiting.connected)
+        assertEquals(true, waiting.awaitingHandshake)
+        assertEquals(true, status("amnezia", 3).connected)
+        // Xray reports no handshakes; its running state is already end to end.
+        assertEquals(true, status("xray", null).connected)
+        directory.toFile().deleteRecursively()
+    }
+
     private val config = AwgConfig.parse("""
         [Interface]
         PrivateKey = yAnz5TF+lXXJte14tji3zlMNq+hd2rYUIgJBgB3fBmk=

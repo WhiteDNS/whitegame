@@ -57,6 +57,9 @@ internal class DesktopController(
     private var subscriptions = emptyList<SubNode>()
     private var endpointProfile: DesktopProfile? = null
     private var catalog = emptyList<WindowsGame>()
+    private var customGames = store.customGames
+    /** The user's own games first, so one named like a catalog game replaces it. */
+    private val allGames get() = (customGames + catalog).distinctBy(WindowsGame::id)
     private var installed: List<InstalledDesktopGame>? = null
     private val bundledResolvers = desktopDnsCatalog(WindowsCatalog.resolvers())
     private var state = DesktopState(
@@ -199,6 +202,19 @@ internal class DesktopController(
                 DesktopAction.DiscoverGames -> run("Scanning this PC for games…") { discoverGames() }
                 is DesktopAction.TestGame -> run("Measuring game HTTPS…") { testGame(action.id, false) }
                 is DesktopAction.CompareGame -> run("Measuring game routes…") { testGame(action.id, true) }
+                is DesktopAction.AddGame -> run("Adding game…") {
+                    val game = WindowsCatalog.customGame(action.name, action.address)
+                    customGames = listOf(game) + customGames.filterNot { it.id == game.id }
+                    store.saveCustomGames(customGames)
+                    loadCatalog()
+                    presentGames()
+                    notice(tr("Added %s.", game.title))
+                }
+                is DesktopAction.RemoveGame -> {
+                    customGames = customGames.filterNot { it.id == action.id }
+                    store.saveCustomGames(customGames)
+                    presentGames()
+                }
                 is DesktopAction.UpdateCatalog -> run("Updating game catalog…") {
                     catalog = withContext(Dispatchers.IO) { WindowsCatalog.refresh(store.directory, action.url) }
                     preference("catalogUrl", action.url.trim()) { copy(catalogUrl = action.url.trim()) }
@@ -422,7 +438,7 @@ internal class DesktopController(
 
     /** The game the live ping follows, from the catalog; Cloudflare until one is picked. */
     private fun pingTarget(): PingTarget {
-        val game = catalog.firstOrNull { it.id == store.string("pingTargetGame") && it.hosts.isNotEmpty() }
+        val game = allGames.firstOrNull { it.id == store.string("pingTargetGame") && it.hosts.isNotEmpty() }
         return game?.let { PingTarget(it.title, it.hosts) } ?: PingTarget.DEFAULT
     }
 
@@ -454,7 +470,13 @@ internal class DesktopController(
         val previousId = state.activeId
         update { copy(phase = DesktopPhase.CONNECTING, activeId = profile.id, connectionMessage = "Waiting for the system…") }
         try {
-            val dns = dnsServers(state.preferredDns)
+            // Only the resolvers the user picked: the fastest ones from a DNS test were measured outside
+            // the tunnel, and LAN-only ones (such as 10.202.10.10) cannot answer through it.
+            val chosen = dnsAddressList(state.preferredDns).orEmpty()
+            val dns = chosen.filter(::reachableThroughTunnel)
+            if (dns.size < chosen.size) {
+                EventLog.warn(tr("%s cannot be reached through the tunnel, so the tunnel's own DNS is used", (chosen - dns.toSet()).joinToString(", ")))
+            }
             val killSwitch = state.killSwitch
             val reconnect = state.autoReconnect
             val relay = state.relays[profile.id]?.address?.takeIf { path == RelayPath.RELAY }
@@ -490,7 +512,8 @@ internal class DesktopController(
         val result = withContext(Dispatchers.IO) {
             runCatching {
                 val status = tunnels.status()
-                val ping = if (sample && status.connected) RouteProbe.probe(target.hosts.first()).ms?.toDouble() else null
+                // A TCP handshake is one round trip, like a ping; TLS and the DNS lookup would add several.
+                val ping = if (sample && status.connected) RouteProbe.connectMs(target.hosts.first())?.toDouble() else null
                 status to ping
             }.getOrNull()
         } ?: return
@@ -512,14 +535,21 @@ internal class DesktopController(
         val nextPhase = when (status.phase) {
             "starting" -> DesktopPhase.RECONNECTING
             "failed", "recovery" -> DesktopPhase.FAILED
-            else -> if (status.connected) DesktopPhase.CONNECTED else DesktopPhase.DISCONNECTED
+            else -> when {
+                status.connected -> DesktopPhase.CONNECTED
+                status.awaitingHandshake -> DesktopPhase.CONNECTING
+                else -> DesktopPhase.DISCONNECTED
+            }
         }
+        val overdue = handshakeOverdueSeconds(status)
         update {
             copy(
                 activeId = activeId.takeIf { nextPhase.isLive },
                 phase = nextPhase,
                 recoveryRequired = status.phase == "recovery",
-                connectionMessage = status.detail,
+                connectionMessage = overdue?.let {
+                    tr("The server has not answered for %s s. It or its port may be blocked; try another tunnel or endpoint.", it)
+                } ?: status.detail,
                 connectionSince = connectionSince.takeIf { nextPhase.isLive },
                 latencyHistory = if (sample && status.connected) (latencyHistory + ping).takeLast(40) else latencyHistory,
                 session = listOf(
@@ -529,6 +559,13 @@ internal class DesktopController(
                 )
             )
         }
+    }
+
+    /** Seconds since connecting while the server has still not answered, once that exceeds the connect timeout. */
+    private fun handshakeOverdueSeconds(status: WindowsTunnelStatus): Long? {
+        val since = state.connectionSince ?: return null
+        val waited = System.currentTimeMillis() - since
+        return (waited / 1000).takeIf { status.awaitingHandshake && waited > Failover.connectTimeoutMs(state.competitive, xray = false) }
     }
 
     /** Records route latency for failover order and switches tunnels when the active one stops answering. */
@@ -541,11 +578,13 @@ internal class DesktopController(
                 store.put(LATENCY_KEY + activeId to ping.toLong())
             }
         }
-        if (state.phase != DesktopPhase.CONNECTED) return
+        val overdue = handshakeOverdueSeconds(status)
+        if (state.phase != DesktopPhase.CONNECTED && overdue == null) return
         val silentMs = now - lastAnswerAt
         val handshake = status.lastHandshakeSeconds ?: 0L
         val reason = when {
             status.phase == "failed" -> tr("The tunnel stopped")
+            overdue != null -> tr("No handshake from the server for %s s", overdue)
             sampled && status.connected && silentMs > Failover.deadPathMs(state.competitive) -> tr("No answer for %s s", silentMs / 1000)
             // Only with the forced keepalive: an idle WireGuard tunnel without one stops handshaking legitimately.
             state.competitive && handshake > STALE_HANDSHAKE_SECONDS -> tr("Handshake stale for %s s", handshake)
@@ -683,10 +722,15 @@ internal class DesktopController(
         notice(if (address == null) "Restored the default DNS settings." else tr("Using DNS %s.", address))
     }
 
+    private suspend fun loadCatalog() {
+        if (catalog.isNotEmpty()) return
+        progress("Reading game catalog…")
+        catalog = withContext(Dispatchers.IO) { WindowsCatalog.games(store.directory) }
+    }
+
     private suspend fun discoverGames() {
         if (catalog.isEmpty()) {
-            progress("Reading game catalog…")
-            catalog = withContext(Dispatchers.IO) { WindowsCatalog.games(store.directory) }
+            loadCatalog()
             presentGames()
         }
         progress("Scanning this PC for games…")
@@ -695,12 +739,13 @@ internal class DesktopController(
     }
 
     private fun presentGames() = update {
-        copy(games = WindowsCatalog.presentGames(catalog, installed.orEmpty()), gamesScanned = installed != null,
+        copy(games = WindowsCatalog.presentGames(allGames, installed.orEmpty(), customGames.mapTo(mutableSetOf(), WindowsGame::id)),
+            gamesScanned = installed != null,
             pingTarget = pingTarget().name)
     }
 
     private suspend fun testGame(id: String, compare: Boolean) {
-        val game = catalog.firstOrNull { it.id == id } ?: return
+        val game = allGames.firstOrNull { it.id == id } ?: return
         require(game.hosts.isNotEmpty()) { "This game has no catalog HTTPS endpoint." }
         val routes = buildList {
             add(ProbeRoute.Current)

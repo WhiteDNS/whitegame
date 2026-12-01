@@ -28,6 +28,15 @@ internal class DesktopStore(val directory: Path) {
             }.getOrNull()
         }
 
+    val customGames: List<WindowsGame>
+        get() = data.objects("customGames").mapNotNull {
+            runCatching { WindowsCatalog.customGame(it.getString("name"), it.getString("address")) }.getOrNull()
+        }
+
+    fun saveCustomGames(games: List<WindowsGame>) {
+        put("customGames" to JSONArray(games.map { JSONObject().put("name", it.title).put("address", it.hosts.first()) }))
+    }
+
     fun string(key: String): String = data.optString(key)
 
     fun flag(key: String, fallback: Boolean): Boolean = data.optBoolean(key, fallback)

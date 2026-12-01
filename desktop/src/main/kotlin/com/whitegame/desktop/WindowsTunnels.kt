@@ -58,7 +58,9 @@ data class WindowsTunnelStatus(
     val lastHandshakeSeconds: Long? = null,
     val phase: String? = null,
     /** "on" while consoles are shared, an error message when sharing failed, null when not asked. */
-    val share: String? = null
+    val share: String? = null,
+    /** The tunnel is up locally but its server has not answered yet. */
+    val awaitingHandshake: Boolean = false
 )
 
 /** Privilege is confined to each explicitly started network session. */
@@ -84,7 +86,7 @@ class WindowsTunnels(directory: Path) : AutoCloseable {
             "Choose a valid adapter for console sharing."
         }
         val adapter = "WG" + UUID.randomUUID().toString().replace("-", "").take(10)
-        val dnsServers = normalizeDns(preferredDns.ifEmpty { currentDns() })
+        val dnsServers = normalizeDns(preferredDns)
         val backend = prepare(text, adapter, dnsServers, killSwitch)
         disconnect()
         val manifest = JSONObject()
@@ -108,15 +110,19 @@ class WindowsTunnels(directory: Path) : AutoCloseable {
                 phase = "recovery"
             )
         }
+        val handshake = state?.optLong("handshake", -1)?.takeIf { it >= 0 }
+        // A WireGuard service runs before its server ever answers; nothing passes until the first handshake.
+        val awaiting = status == "running" && handshake == null && manifest.optString("kind") in setOf("wireguard", "amnezia")
         return WindowsTunnelStatus(
-            status == "running",
+            status == "running" && !awaiting,
             manifest.optString("name"),
             state?.optString("detail")?.takeIf(String::isNotEmpty) ?: "Waiting for Windows to start the tunnel…",
             state?.optLong("rx", -1)?.takeIf { it >= 0 },
             state?.optLong("tx", -1)?.takeIf { it >= 0 },
-            state?.optLong("handshake", -1)?.takeIf { it >= 0 },
+            handshake,
             phase = status,
-            share = state?.optString("share")?.takeIf(String::isNotEmpty)
+            share = state?.optString("share")?.takeIf(String::isNotEmpty),
+            awaitingHandshake = awaiting
         )
     }
 
@@ -127,7 +133,7 @@ class WindowsTunnels(directory: Path) : AutoCloseable {
             restoreDns()
             return
         }
-        check(!status().connected) { "Disconnect the active tunnel before changing Windows DNS." }
+        check(status().phase != "running") { "Disconnect the active tunnel before changing Windows DNS." }
         if (currentDns() == servers) return
         restoreDns()
         start(dns, JSONObject().put("kind", "dns").put("servers", JSONArray(servers)), null, null)
@@ -166,7 +172,7 @@ class WindowsTunnels(directory: Path) : AutoCloseable {
                 throw ConfigException("This config has no tunnel outbound.")
             }
             val routes = listOf("0.0.0.0/0", "::/0")
-            return xrayBackend(profile, adapter, dnsServers, routes, killSwitch, wireGuard = false)
+            return xrayBackend(profile, adapter, tunnelDns(dnsServers, emptyList(), fullTunnel = true), routes, killSwitch, wireGuard = false)
         }
 
         val config = AwgConfig.parse(text)
@@ -174,7 +180,7 @@ class WindowsTunnels(directory: Path) : AutoCloseable {
             throw ConfigException("This profile contains Android app exclusions or inclusions. Remove those fields to use it on Windows.")
         }
         val overridden = config.copy(iface = config.iface.copy(
-            dnsServers = dnsServers.ifEmpty { config.iface.dnsServers },
+            dnsServers = tunnelDns(dnsServers, config.iface.dnsServers, config.isFullTunnel),
             dnsSearchDomains = if (dnsServers.isEmpty()) config.iface.dnsSearchDomains else emptyList()
         ))
         if (config.peers.any { it.reserved.isNotEmpty() }) {
@@ -359,6 +365,13 @@ class WindowsTunnels(directory: Path) : AutoCloseable {
         }
     }
 }
+
+/**
+ * The tunnel's resolvers: the user's choice first, then the profile's own DNS (public ones for a full
+ * tunnel without any), so a chosen resolver that refuses the tunnel's exit IP still has a fallback.
+ */
+internal fun tunnelDns(chosen: List<String>, profileDns: List<String>, fullTunnel: Boolean): List<String> =
+    (chosen + profileDns.ifEmpty { if (fullTunnel) listOf("1.1.1.1", "8.8.8.8") else emptyList() }).distinct()
 
 internal fun windowsWireGuardConfig(config: AwgConfig, killSwitch: Boolean): AwgConfig {
     if (killSwitch) {

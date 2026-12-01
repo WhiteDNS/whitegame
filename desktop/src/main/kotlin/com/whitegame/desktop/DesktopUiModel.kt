@@ -47,6 +47,8 @@ internal sealed interface DesktopAction {
     data class TestGame(val id: String) : DesktopAction
     data class CompareGame(val id: String) : DesktopAction
     data class UpdateCatalog(val url: String) : DesktopAction
+    data class AddGame(val name: String, val address: String) : DesktopAction
+    data class RemoveGame(val id: String) : DesktopAction
     data class CreateWarp(val testEndpoints: Boolean) : DesktopAction
     data class ScanEndpoints(val endpoints: String) : DesktopAction
     data class UseEndpoint(val endpoint: String) : DesktopAction
@@ -113,7 +115,9 @@ internal data class DesktopGame(
     val title: String,
     val detail: String = "",
     val installed: Boolean = false,
-    val canTest: Boolean = true
+    val canTest: Boolean = true,
+    /** Added by the user, so it can be removed. */
+    val custom: Boolean = false
 )
 
 internal data class DesktopState(

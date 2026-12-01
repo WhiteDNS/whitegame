@@ -463,6 +463,21 @@ internal fun GamesPage(page: PageContext) {
         }
     }
     Card {
+        var gameName by remember { mutableStateOf("") }
+        var gameServer by remember { mutableStateOf("") }
+        CardHeader("Add your own game", "For a game that is not in the catalog: its name and a server domain or IP that answers on port 443")
+        Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.Bottom) {
+            UiField(gameName, { gameName = it }, Modifier.weight(1f), label = "Game name", enabled = page.idle, monospace = false)
+            UiField(gameServer, { gameServer = it }, Modifier.weight(1f), label = "Server", enabled = page.idle,
+                placeholder = "login.example-game.com")
+            UiButton("Add game", {
+                page.dispatch(DesktopAction.AddGame(gameName, gameServer))
+                gameName = ""
+                gameServer = ""
+            }, enabled = page.idle && gameName.isNotBlank() && gameServer.isNotBlank(), icon = Glyph.Plus)
+        }
+    }
+    Card {
         CardHeader("Game results", "HTTPS connection time to publisher endpoints")
         if (state.gameTests.isEmpty()) Notice("Choose Test latency or Compare routes on a game to see its results.")
         state.gameTests.forEach { MeasurementCard(it, page, latencyLabel = "HTTPS delay") }
@@ -491,7 +506,8 @@ private fun GameRow(game: DesktopGame, page: PageContext) {
                 enabled = !following, size = ButtonSize.Small, kind = if (following) ButtonKind.Secondary else ButtonKind.Ghost)
             UiButton("Test latency", { page.dispatch(DesktopAction.TestGame(game.id)) }, enabled = page.idle, size = ButtonSize.Small)
             UiButton("Compare routes", { page.dispatch(DesktopAction.CompareGame(game.id)) }, enabled = page.idle, size = ButtonSize.Small)
-        } else UiText("No catalog test endpoint", UiType.caption, ui.mutedForeground)
+            if (game.custom) UiButton("Remove", { page.dispatch(DesktopAction.RemoveGame(game.id)) }, size = ButtonSize.Small, kind = ButtonKind.Ghost)
+        } else UiText("Not in the catalog · add it under Add your own game", UiType.caption, ui.mutedForeground)
     }
     Divider()
 }

@@ -47,6 +47,26 @@ class DesktopDnsTest {
     }
 
     @Test
+    fun keepsLanOnlyResolversOutOfTheTunnel() {
+        for (lan in listOf("10.202.10.10", "192.168.1.1", "172.16.0.53", "100.64.0.1", "127.0.0.1", "169.254.1.1", "fd00::53", "fe80::1")) {
+            assertFalse(lan, reachableThroughTunnel(lan))
+        }
+        for (public in listOf("1.1.1.1", "178.22.122.100", "100.128.0.1", "2606:4700:4700::1111")) {
+            assertTrue(public, reachableThroughTunnel(public))
+        }
+        assertFalse(reachableThroughTunnel("dns.example"))
+    }
+
+    @Test
+    fun tunnelFallsBackToProfileOrPublicDns() {
+        assertEquals(listOf("178.22.122.100", "10.0.0.1"), tunnelDns(listOf("178.22.122.100"), listOf("10.0.0.1"), fullTunnel = true))
+        assertEquals(listOf("178.22.122.100", "1.1.1.1", "8.8.8.8"), tunnelDns(listOf("178.22.122.100"), emptyList(), fullTunnel = true))
+        assertEquals(listOf("1.1.1.1", "8.8.8.8"), tunnelDns(emptyList(), emptyList(), fullTunnel = true))
+        assertEquals(emptyList<String>(), tunnelDns(emptyList(), emptyList(), fullTunnel = false))
+        assertEquals(listOf("1.1.1.1", "8.8.8.8"), tunnelDns(listOf("1.1.1.1"), emptyList(), fullTunnel = true))
+    }
+
+    @Test
     fun persistsEditedCustomResolversAndRemoval() {
         val directory = temporary.newFolder().toPath()
         val first = customDnsResolver("My provider", "192.0.2.2")

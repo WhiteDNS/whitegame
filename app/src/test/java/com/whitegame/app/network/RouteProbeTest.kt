@@ -13,6 +13,15 @@ class RouteProbeTest {
         assertEquals(RouteProbe.Failure.DNS, result.failure)
     }
 
+    @Test fun connectMsTimesOnlyTheTcpHandshake() {
+        ServerSocket(0, 1, InetAddress.getByName("127.0.0.1")).use { server ->
+            // A listener that never speaks still completes the handshake, which is all a ping needs.
+            assertNotNull(RouteProbe.connectMs("127.0.0.1", server.localPort, timeoutMs = 1000))
+        }
+        val closed = ServerSocket(0).use { it.localPort }
+        assertNull(RouteProbe.connectMs("127.0.0.1", closed, timeoutMs = 500))
+    }
+
     @Test fun refusedConnectionIsNotReportedAsLatency() {
         val port = ServerSocket(0).use { it.localPort }
         val result = RouteProbe.probe("localhost", port, ips = listOf("127.0.0.1"), timeoutMs = 500)

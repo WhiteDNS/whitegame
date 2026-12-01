@@ -16,6 +16,7 @@ internal data class InstalledDesktopGame(val title: String, val source: String, 
 
 internal object WindowsCatalog {
     private const val CATALOG_LIMIT = 2 * 1024 * 1024
+    private val hostPattern = Regex("[A-Za-z0-9][A-Za-z0-9.-]{0,252}")
     private val steamProperties = Regex("""(?m)^[ \t]*"([^"\r\n]+)"[ \t]+"((?:\\.|[^"\\\r\n])*)"""")
     private val steamEscape = Regex("""\\(["\\])""")
     private val steamTools = Regex("""(?i)^(?:Proton (?:\d[\w.-]*|Experimental|Hotfix|EasyAntiCheat Runtime|BattlEye Runtime)|Steam Linux Runtime.*|Steamworks Common Redistributables)$""")
@@ -125,7 +126,20 @@ internal object WindowsCatalog {
             .map { InstalledDesktopGame(it, "Windows", knownOnly = true) })
     }
 
-    fun presentGames(catalog: List<WindowsGame>, installed: List<InstalledDesktopGame>): List<DesktopGame> {
+    /** A game the user adds: a name and one server domain or IPv4 address that answers on port 443. */
+    fun customGame(name: String, address: String): WindowsGame {
+        val title = name.trim()
+        require(title.length <= 80 && gameId(title).isNotEmpty()) { "Enter a game name of up to 80 characters." }
+        val host = address.trim().lowercase(Locale.ROOT)
+        require(host.matches(hostPattern)) { "Enter the game server's domain or IPv4 address, without http:// or a port." }
+        return WindowsGame(gameId(title), title, "Custom", listOf(host))
+    }
+
+    fun presentGames(
+        catalog: List<WindowsGame>,
+        installed: List<InstalledDesktopGame>,
+        custom: Set<String> = emptySet()
+    ): List<DesktopGame> {
         val catalogIds = catalog.mapTo(mutableSetOf(), WindowsGame::id)
         val installedIds = mutableSetOf<String>()
         val otherGames = linkedMapOf<String, DesktopGame>()
@@ -139,7 +153,7 @@ internal object WindowsCatalog {
             }
         }
         val catalogGames = catalog.map { game ->
-            DesktopGame(game.id, game.title, game.category, game.id in installedIds, game.hosts.isNotEmpty())
+            DesktopGame(game.id, game.title, game.category, game.id in installedIds, game.hosts.isNotEmpty(), game.id in custom)
         }
         return (catalogGames + otherGames.values)
             .sortedWith(compareByDescending<DesktopGame> { it.installed }.thenBy { it.title.lowercase(Locale.ROOT) })
@@ -151,7 +165,7 @@ internal object WindowsCatalog {
             if (title.isEmpty()) return@mapNotNull null
             val endpoints = row.optJSONArray("test_endpoints") ?: JSONArray()
             val hosts = (0 until endpoints.length()).map { endpoints.optString(it).trim() }
-                .filter { it.matches(Regex("[A-Za-z0-9][A-Za-z0-9.-]{0,252}")) }.distinct()
+                .filter { it.matches(hostPattern) }.distinct()
             WindowsGame(gameId(title), title, row.optString("category"), hosts)
         }.distinctBy(WindowsGame::id)
         require(entries.isNotEmpty()) { "The game catalog contains no game records." }
