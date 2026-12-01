@@ -8,8 +8,15 @@ import java.nio.file.StandardOpenOption
 import javax.swing.JOptionPane
 import javax.swing.SwingUtilities
 import javax.swing.UIManager
+import kotlin.system.exitProcess
 
-fun main() {
+fun main(args: Array<String>) {
+    // The same executable is the Windows network service and its one-time installer.
+    when (args.firstOrNull()) {
+        "--service" -> { WindowsServiceHost.run(); exitProcess(0) }
+        "--install-service" -> exitProcess(WindowsServiceSetup.installElevated())
+        "--uninstall-service" -> exitProcess(WindowsServiceSetup.uninstallElevated())
+    }
     SwingUtilities.invokeLater {
         UIManager.put(RenderingHints.KEY_TEXT_ANTIALIASING, RenderingHints.VALUE_TEXT_ANTIALIAS_ON)
         try {
@@ -18,7 +25,13 @@ fun main() {
                 directory.resolve("whitegame.lock"), StandardOpenOption.CREATE, StandardOpenOption.WRITE
             )
             try {
-                val instance = checkNotNull(instanceFile.tryLock()) { "WhiteGame is already running." }
+                val instance = instanceFile.tryLock()
+                if (instance == null) {
+                    // Already running, perhaps hidden in the tray: ask that copy to show its window.
+                    instanceFile.close()
+                    Files.writeString(directory.resolve(DesktopController.SHOW_REQUEST), "")
+                    return@invokeLater
+                }
                 DesktopController(DesktopStore(directory)) {
                     try { instance.release() } finally { instanceFile.close() }
                 }.show()

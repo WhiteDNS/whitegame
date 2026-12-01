@@ -1,5 +1,6 @@
 package com.whitegame.desktop
 
+import com.whitegame.app.connection.TunnelDns
 import com.whitegame.app.model.DnsItem
 import java.net.Inet6Address
 import java.net.InetAddress
@@ -40,13 +41,7 @@ internal fun normalizedDnsAddress(input: String): String? {
     return values.takeIf { list -> list.all { it in 0..255 } }?.joinToString(".")
 }
 
-/** False for LAN, loopback, link-local and carrier-grade NAT resolvers, which a tunnel server cannot reach. */
-internal fun reachableThroughTunnel(address: String): Boolean {
-    val ip = normalizedDnsAddress(address)?.let { runCatching { InetAddress.getByName(it) }.getOrNull() } ?: return false
-    if (ip.isSiteLocalAddress || ip.isLoopbackAddress || ip.isLinkLocalAddress || ip.isAnyLocalAddress) return false
-    val bytes = ip.address.map { it.toInt() and 0xFF }
-    return if (bytes.size == 4) !(bytes[0] == 100 && bytes[1] in 64..127) else (bytes[0] and 0xFE) != 0xFC
-}
+internal fun reachableThroughTunnel(address: String): Boolean = TunnelDns.reachable(address)
 
 internal fun customDnsResolver(
     name: String,

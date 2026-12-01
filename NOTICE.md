@@ -48,3 +48,7 @@ Monospaced font of the desktop app for addresses, keys and configs (Regular and 
 
 "WireGuard" is a registered trademark of Jason A. Donenfeld. This application is
 not sponsored or endorsed by WireGuard LLC or AmneziaVPN.
+
+## Country flags (desktop/src/main/resources/flags/*.png)
+
+40 px PNG flags from flagcdn.com (https://flagcdn.com), bundled so the app never fetches them at runtime. National flags are in the public domain.

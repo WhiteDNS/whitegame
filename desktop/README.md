@@ -33,10 +33,16 @@ set `WHITEGAME_WIREGUARD`, `WHITEGAME_AMNEZIAWG` or `WHITEGAME_XRAY` to the
 executable's full path and restart WhiteGame. An alternate Xray needs
 `wintun.dll` next to `xray.exe`.
 
-The window runs with normal user rights. Windows asks for administrator approval
-when WhiteGame starts a tunnel, changes system DNS or shares the tunnel with an
-adapter. Linux uses PolicyKit for the same changes, so a desktop authentication
-agent must be running.
+The window runs with normal user rights. On Windows the first connection installs
+the **WhiteGame Network** service, with one administrator approval: WhiteGame
+copies itself to `C:\Program Files\WhiteGame` and the service, running as SYSTEM,
+starts tunnels, changes DNS and shares the tunnel without asking again. A new
+version updates the service with one more approval. **Settings › Engines ›
+Network service** shows its state and removes it. Linux uses PolicyKit for the
+same changes, so a desktop authentication agent must be running.
+
+Closing the window keeps WhiteGame in the notification area, with the tunnel
+running; right-click the tray icon to connect, disconnect, pick a tunnel or quit.
 
 ## Pages
 

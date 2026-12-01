@@ -19,8 +19,12 @@ internal object DesktopPlatform {
             .resolve("WhiteGame")
     }
 
-    fun network(directory: Path): DesktopNetwork =
-        if (linux) LinuxNetwork() else WindowsNetworkAdapter(WindowsTunnels(directory))
+    fun network(directory: Path): DesktopNetwork = when {
+        linux -> LinuxNetwork()
+        // Development only: the old path that asks for administrator approval on every connect.
+        System.getenv("WHITEGAME_DIRECT_NETWORK") == "1" -> WindowsNetworkAdapter(WindowsTunnels(directory))
+        else -> WindowsServiceNetwork()
+    }
 }
 
 internal interface DesktopNetwork : AutoCloseable {
@@ -38,24 +42,7 @@ private class WindowsNetworkAdapter(private val backend: WindowsTunnels) : Deskt
     override fun connect(name: String, text: String, killSwitch: Boolean, autoReconnect: Boolean, preferredDns: List<String>, share: String?) =
         backend.connect(name, text, killSwitch, autoReconnect, preferredDns, share)
 
-    override fun shareAdapters(): List<DesktopField> {
-        val shell = Path.of(System.getenv("SystemRoot") ?: "C:/Windows", "System32", "WindowsPowerShell", "v1.0", "powershell.exe")
-        // Excludes WhiteGame's own tunnels and the internet adapter, which sharing would readdress.
-        val script = """
-            [Console]::OutputEncoding = [Text.UTF8Encoding]::new(${'$'}false)
-            ${'$'}internet = @(Get-NetRoute -DestinationPrefix '0.0.0.0/0' -ErrorAction SilentlyContinue).ifIndex
-            Get-NetAdapter | Where-Object { ${'$'}_.Name -cnotmatch '^WG[0-9a-f]{10}${'$'}' -and ${'$'}_.ifIndex -notin ${'$'}internet -and ${'$'}_.Status -ne 'Not Present' } |
-                ForEach-Object { ${'$'}_.Name + [char]9 + ${'$'}_.InterfaceDescription + ' · ' + ${'$'}_.Status }
-        """.trimIndent()
-        val process = ProcessBuilder(shell.toString(), "-NoProfile", "-NonInteractive", "-Command", script)
-            .redirectError(ProcessBuilder.Redirect.DISCARD).start()
-        val output = process.inputStream.bufferedReader(Charsets.UTF_8).use { it.readText() }
-        process.waitFor(10, java.util.concurrent.TimeUnit.SECONDS)
-        return output.lines().mapNotNull { line ->
-            val name = line.substringBefore('\t').trim()
-            name.takeIf { it.isNotEmpty() }?.let { DesktopField(it, line.substringAfter('\t', "").trim()) }
-        }
-    }
+    override fun shareAdapters(): List<DesktopField> = windowsShareAdapters()
     override fun disconnect() = backend.disconnect()
     override fun status() = backend.status()
     override fun applyDns(addresses: List<String>) = backend.applyDns(addresses)

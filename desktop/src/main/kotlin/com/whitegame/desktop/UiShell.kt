@@ -17,6 +17,8 @@ import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsHoveredAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.ui.unit.Dp
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -181,18 +183,36 @@ internal class DesktopUi(actions: DesktopActions) {
         setLocationRelativeTo(null)
         defaultCloseOperation = javax.swing.WindowConstants.DO_NOTHING_ON_CLOSE
         addWindowListener(object : WindowAdapter() {
-            override fun windowClosing(e: WindowEvent) = actions.dispatch(DesktopAction.Close)
+            override fun windowClosing(e: WindowEvent) {
+                // With a tray icon, closing keeps the tunnel and live ping running; Quit lives in the tray menu.
+                if (tray.available) {
+                    isVisible = false
+                    tray.announceHidden()
+                } else actions.dispatch(DesktopAction.Close)
+            }
         })
         setContent(onPreviewKeyEvent = { shell.onKey(it, this@DesktopUi.state) }) { DesktopRoot(this@DesktopUi.state, shell) }
     }
+    private val tray = DesktopTray(actions) { SwingUtilities.invokeLater(::bringToFront) }
 
     init {
         shell.dialogs.frame = window
     }
 
+    fun bringToFront() {
+        isVisible = true
+        if (window.extendedState and java.awt.Frame.ICONIFIED != 0) window.extendedState = window.extendedState and java.awt.Frame.ICONIFIED.inv()
+        window.toFront()
+        window.requestFocus()
+    }
+
     var isVisible: Boolean
         get() = window.isVisible
-        set(value) { window.isVisible = value }
+        set(value) {
+            window.isVisible = value
+            // The native frame exists only once the window is shown.
+            if (value) WindowsTitleBar.apply(window, state.dark)
+        }
 
     /** Background engine callbacks can call this method directly. */
     fun render(update: DesktopState) {
@@ -200,27 +220,43 @@ internal class DesktopUi(actions: DesktopActions) {
             SwingUtilities.invokeLater { render(update) }
             return
         }
+        if (update.dark != state.dark) WindowsTitleBar.apply(window, update.dark)
         state = update
+        tray.render(update)
         // The taskbar shows the live ping, so it is readable mid-match without switching windows.
         val title = update.pingStats?.takeIf { update.phase == DesktopPhase.CONNECTED }
             ?.let { tr("WhiteGame · %s", it.summary()) } ?: tr("WhiteGame")
         if (window.title != title) window.title = title
     }
 
-    fun dispose() = window.dispose()
+    fun dispose() {
+        tray.remove()
+        window.dispose()
+    }
 }
 
 @Composable
 internal fun DesktopRoot(state: DesktopState, shell: ShellState) {
+    // Text is translated while composing, so a language switch must rebuild the whole tree, direction included.
+    key(state.language) { DesktopTree(state, shell) }
+}
+
+@Composable
+private fun DesktopTree(state: DesktopState, shell: ShellState) {
     UiTheme(state.dark) {
         Box(Modifier.fillMaxSize().background(ui.background)) {
             Column(Modifier.fillMaxSize()) {
                 TopBar(state, shell)
                 BusyBanner(state, shell)
-                Row(Modifier.weight(1f).fillMaxWidth().padding(16.dp), horizontalArrangement = Arrangement.spacedBy(16.dp)) {
-                    Sidebar(shell)
-                    PageArea(state, shell, Modifier.weight(1f))
-                    ConnectPanel(state, shell)
+                BoxWithConstraints(Modifier.weight(1f).fillMaxWidth().padding(16.dp)) {
+                    // Narrow windows trade the sidebar labels and some panel width for page content.
+                    val rail = maxWidth < 1240.dp
+                    val panel = if (maxWidth < 1160.dp) 280.dp else 320.dp
+                    Row(Modifier.fillMaxSize(), horizontalArrangement = Arrangement.spacedBy(16.dp)) {
+                        Sidebar(shell, rail)
+                        PageArea(state, shell, Modifier.weight(1f))
+                        ConnectPanel(state, shell, panel)
+                    }
                 }
                 StatusBar(state)
             }
@@ -243,12 +279,11 @@ private fun TopBar(state: DesktopState, shell: ShellState) {
         Image(painterResource("logo_bw.png"), null, Modifier.size(26.dp).clip(RoundedCornerShape(7.dp)))
         UiText("WhiteGame", UiType.bodyStrong.copy(fontSize = 14.5.sp, fontWeight = FontWeight.SemiBold), translate = false)
         Spacer(Modifier.weight(1f))
-        if (shell.canGoBack) UiButton("Back", shell::goBack, size = ButtonSize.Small, icon = Glyph.Back, kind = ButtonKind.Ghost,
-            description = "Go back (Alt+Left or Esc)")
-        val next = if (Tr.language == Language.PERSIAN) Language.ENGLISH else Language.PERSIAN
-        // Named in its own language, so someone who cannot read the current one still finds it.
-        UiButton(next.nativeName, { shell.dispatch(DesktopAction.SetLanguage(next)) }, size = ButtonSize.Small,
-            description = if (next == Language.PERSIAN) "تغییر زبان به فارسی" else "Switch to English")
+        // Each language named in its own script, so someone who cannot read the current one still finds theirs.
+        val languages = listOf(Language.ENGLISH, Language.PERSIAN)
+        Segmented(listOf("EN", "فا"), languages.indexOf(Tr.language).coerceAtLeast(0)) { index ->
+            if (languages[index] != Tr.language) shell.dispatch(DesktopAction.SetLanguage(languages[index]))
+        }
         IconButton(if (state.dark) Glyph.Sun else Glyph.Moon, if (state.dark) "Switch to light mode" else "Switch to dark mode",
             { shell.dispatch(DesktopAction.Theme(!state.dark)) }, kind = ButtonKind.Outline)
     }
@@ -329,25 +364,27 @@ private val navigation = listOf(
 )
 
 @Composable
-private fun Sidebar(shell: ShellState) {
+private fun Sidebar(shell: ShellState, rail: Boolean) {
     Column(
-        Modifier.width(220.dp).fillMaxHeight().clip(RoundedCornerShape(UiShape.lg)).background(ui.sidebar)
+        Modifier.width(if (rail) 64.dp else 220.dp).fillMaxHeight().clip(RoundedCornerShape(UiShape.lg)).background(ui.sidebar)
             .border(1.dp, ui.border, RoundedCornerShape(UiShape.lg)).padding(10.dp),
         verticalArrangement = Arrangement.spacedBy(2.dp)
     ) {
-        navigation.forEach { (section, items) ->
-            Legend(section, modifier = Modifier.padding(start = 10.dp, top = 12.dp, bottom = 6.dp))
+        navigation.forEachIndexed { index, (section, items) ->
+            if (rail) {
+                if (index > 0) Divider(Modifier.padding(vertical = 8.dp))
+            } else Legend(section, modifier = Modifier.padding(start = 10.dp, top = 12.dp, bottom = 6.dp))
             items.forEach { item ->
                 val location = shell.location
                 val active = location.page == item.page && (item.tab == null || location.tab == item.tab)
-                NavRow(item, active) { shell.navigate(item.page, item.tab ?: location.tab) }
+                NavRow(item, active, rail) { shell.navigate(item.page, item.tab ?: location.tab) }
             }
         }
     }
 }
 
 @Composable
-private fun NavRow(item: NavItem, active: Boolean, onClick: () -> Unit) {
+private fun NavRow(item: NavItem, active: Boolean, rail: Boolean, onClick: () -> Unit) {
     val interaction = remember { MutableInteractionSource() }
     val hovered by interaction.collectIsHoveredAsState()
     val colors = ui
@@ -358,10 +395,11 @@ private fun NavRow(item: NavItem, active: Boolean, onClick: () -> Unit) {
             .clickable(interaction, null, role = Role.Tab, onClick = onClick)
             .semantics { contentDescription = tr(item.label) }
             .padding(horizontal = 10.dp),
-        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = if (rail) Arrangement.Center else Arrangement.spacedBy(10.dp)
     ) {
-        UiIcon(item.glyph, if (active) colors.primary else colors.mutedForeground, 16.dp)
-        UiText(item.label, if (active) UiType.bodyStrong else UiType.body, if (active) colors.primary else colors.foreground.copy(alpha = 0.85f))
+        UiIcon(item.glyph, if (active) colors.primary else colors.mutedForeground, if (rail) 18.dp else 16.dp)
+        if (!rail) UiText(item.label, if (active) UiType.bodyStrong else UiType.body, if (active) colors.primary else colors.foreground.copy(alpha = 0.85f))
     }
 }
 
@@ -378,7 +416,8 @@ private fun PageArea(state: DesktopState, shell: ShellState, modifier: Modifier)
                 verticalArrangement = Arrangement.spacedBy(16.dp)
             ) {
                 val page = PageContext(state, shell.dispatch, shell.dialogs, shell.drafts, shell::navigate)
-                Column(Modifier.widthIn(max = 920.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
+                Column(Modifier.widthIn(max = 1240.dp).fillMaxWidth().align(Alignment.CenterHorizontally),
+                    verticalArrangement = Arrangement.spacedBy(16.dp)) {
                     when (location.page) {
                         DesktopPage.CONNECT -> StatusPage(page)
                         DesktopPage.TUNNELS -> TunnelsPage(page)
@@ -394,17 +433,20 @@ private fun PageArea(state: DesktopState, shell: ShellState, modifier: Modifier)
 // ---------------------------------------------------------------- connect panel
 
 @Composable
-private fun ConnectPanel(state: DesktopState, shell: ShellState) {
+private fun ConnectPanel(state: DesktopState, shell: ShellState, width: Dp) {
     val colors = ui
     val isLive = state.phase.isLive
     val selected = state.profiles.firstOrNull { it.id == state.selectedId }
     val enabled = shell.connectEnabled(state)
+    BoxWithConstraints(Modifier.width(width).fillMaxHeight().surface(colors).padding(20.dp)) {
+    // A short window shrinks the orb and drops the shortcut hint before anything overlaps.
+    val short = maxHeight < 600.dp
     Column(
-        Modifier.width(320.dp).fillMaxHeight().surface(colors).padding(20.dp),
-        horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(14.dp)
+        Modifier.fillMaxSize(),
+        horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(if (short) 10.dp else 14.dp)
     ) {
         Spacer(Modifier.weight(1f))
-        ConnectOrb(state.phase, enabled) { shell.toggleConnection(state) }
+        ConnectOrb(state.phase, enabled, if (short) 168.dp else 232.dp) { shell.toggleConnection(state) }
         UiText(when (state.phase) {
             DesktopPhase.CONNECTED -> "Connected"
             DesktopPhase.CONNECTING -> "Connecting…"
@@ -419,6 +461,7 @@ private fun ConnectPanel(state: DesktopState, shell: ShellState) {
                 UiText("ms", UiType.body, colors.mutedForeground, Modifier.padding(bottom = 6.dp), translate = false)
             }
             UiText(tr(state.pingTarget), UiType.caption, colors.mutedForeground, translate = false)
+            state.exit?.let { ExitLine(it) }
         } else UiText(state.connectionMessage, UiType.small, colors.mutedForeground, maxLines = 3, align = androidx.compose.ui.text.style.TextAlign.Center)
         Spacer(Modifier.weight(1f))
         if (state.profiles.isEmpty() && !state.recoveryRequired) {
@@ -449,12 +492,35 @@ private fun ConnectPanel(state: DesktopState, shell: ShellState) {
                 { shell.toggleConnection(state) }, Modifier.fillMaxWidth(),
                 if (isLive) ButtonKind.Outline else ButtonKind.Primary, ButtonSize.Large, enabled, if (isLive) Glyph.Power else Glyph.Zap
             )
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            if (!short) Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 UiText("or press", UiType.caption, colors.mutedForeground)
                 Kbd("Ctrl")
                 Kbd("Enter")
             }
         }
+    }
+    }
+}
+
+/** Where the tunnel comes out: the exit country's flag and name, and the public IP the internet sees. */
+@Composable
+private fun ExitLine(exit: com.whitegame.app.network.PublicIp.Exit) {
+    val code = exit.country?.lowercase()
+    val hasFlag = remember(code) { code != null && DesktopUi::class.java.getResource("/flags/$code.png") != null }
+    val country = remember(code, Tr.language) {
+        code?.let { java.util.Locale("", it.uppercase()).getDisplayCountry(java.util.Locale(Tr.language.tag)) }?.takeIf { it.isNotBlank() }
+    }
+    Column(
+        Modifier.padding(top = 6.dp).clip(RoundedCornerShape(UiShape.md)).background(ui.muted.copy(alpha = 0.5f))
+            .padding(horizontal = 12.dp, vertical = 8.dp),
+        horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(3.dp)
+    ) {
+        if (country != null) Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            if (hasFlag) Image(painterResource("flags/$code.png"), null,
+                Modifier.size(22.dp, 16.dp).clip(RoundedCornerShape(3.dp)).border(1.dp, ui.border, RoundedCornerShape(3.dp)))
+            UiText(country, UiType.bodyStrong, translate = false, maxLines = 1)
+        }
+        UiText(exit.ip, UiType.mono.copy(fontSize = 11.5.sp), ui.mutedForeground, monospace = true, translate = false, maxLines = 1)
     }
 }
 
@@ -468,7 +534,7 @@ private fun Kbd(text: String) {
 
 /** WhiteAesther-style orb: rings around a lit disc with the power mark; it turns while connecting. */
 @Composable
-private fun ConnectOrb(phase: DesktopPhase, enabled: Boolean, onClick: () -> Unit) {
+private fun ConnectOrb(phase: DesktopPhase, enabled: Boolean, diameter: Dp, onClick: () -> Unit) {
     val colors = ui
     val working = phase == DesktopPhase.CONNECTING || phase == DesktopPhase.RECONNECTING || phase == DesktopPhase.DISCONNECTING
     val connected = phase == DesktopPhase.CONNECTED
@@ -483,7 +549,7 @@ private fun ConnectOrb(phase: DesktopPhase, enabled: Boolean, onClick: () -> Uni
         else -> colors.mutedForeground
     }
     Box(
-        Modifier.size(232.dp).clip(CircleShape)
+        Modifier.size(diameter).clip(CircleShape)
             .clickable(enabled = enabled, role = Role.Button, onClick = onClick)
             .semantics { contentDescription = tr(if (phase.isLive) "Disconnect" else "Connect") },
         contentAlignment = Alignment.Center
@@ -503,8 +569,9 @@ private fun ConnectOrb(phase: DesktopPhase, enabled: Boolean, onClick: () -> Uni
             if (working) drawArc(tint, sweep, 80f, false, Offset(c.x - disc, c.y - disc), Size(disc * 2, disc * 2), style = Stroke(3f, cap = StrokeCap.Round))
         }
         Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            UiIcon(Glyph.Power, tint, 40.dp)
-            Legend(if (phase.isLive) "Tap to disconnect" else "Tap to connect", tint)
+            UiIcon(Glyph.Power, tint, if (diameter < 200.dp) 34.dp else 40.dp)
+            // The small orb has no room for the label; the button below says the same.
+            if (diameter >= 200.dp) Legend(if (phase.isLive) "Tap to disconnect" else "Tap to connect", tint)
         }
     }
 }

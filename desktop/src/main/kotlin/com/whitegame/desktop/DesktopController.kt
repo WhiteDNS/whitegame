@@ -38,6 +38,7 @@ import kotlinx.coroutines.withContext
 import java.util.UUID
 import javax.swing.SwingUtilities
 import kotlin.coroutines.CoroutineContext
+import java.nio.file.Files
 
 internal class DesktopController(
     private val store: DesktopStore,
@@ -96,6 +97,14 @@ internal class DesktopController(
             while (true) {
                 delay(4_000)
                 if (state.phase.isLive && !applyingNetwork) refreshSession(samplePing = true)
+            }
+        }
+        // A second launch leaves this file instead of starting another copy; bring the window back for it.
+        scope.launch {
+            val request = store.directory.resolve(SHOW_REQUEST)
+            while (true) {
+                delay(1_000)
+                if (withContext(Dispatchers.IO) { Files.deleteIfExists(request) }) window.bringToFront()
             }
         }
     }
@@ -215,6 +224,12 @@ internal class DesktopController(
                     store.saveCustomGames(customGames)
                     presentGames()
                 }
+                DesktopAction.RemoveNetworkService -> run("Removing the network service…", networkChange = true) {
+                    withContext(Dispatchers.IO) { WindowsServiceSetup.remove() }
+                    refreshSession()
+                    inspect()
+                    notice("The WhiteGame network service was removed.")
+                }
                 is DesktopAction.UpdateCatalog -> run("Updating game catalog…") {
                     catalog = withContext(Dispatchers.IO) { WindowsCatalog.refresh(store.directory, action.url) }
                     preference("catalogUrl", action.url.trim()) { copy(catalogUrl = action.url.trim()) }
@@ -292,6 +307,8 @@ internal class DesktopController(
                 scope.cancel()
             } catch (e: Exception) {
                 closing = false
+                // Quit may come from the tray with the window hidden; the problem must be seen.
+                javax.swing.SwingUtilities.invokeLater { window.isVisible = true }
                 update { copy(busy = null, notice = e.message ?: "Could not restore network settings.") }
             }
         }
@@ -484,7 +501,7 @@ internal class DesktopController(
                 if (relay == null) text else RelayPath.apply(AwgConfig.parse(text), relay).toConfText()
             }
             pingWindow.clear()
-            update { copy(activePath = path, pingStats = null) }
+            update { copy(activePath = path, pingStats = null, exit = null) }
             val share = state.shareAdapter
             withContext(Dispatchers.IO) { tunnels.connect(profile.name, config, killSwitch, reconnect, dns, share) }
             lastAnswerAt = System.currentTimeMillis()
@@ -512,13 +529,18 @@ internal class DesktopController(
         val result = withContext(Dispatchers.IO) {
             runCatching {
                 val status = tunnels.status()
-                // A TCP handshake is one round trip, like a ping; TLS and the DNS lookup would add several.
-                val ping = if (sample && status.connected) RouteProbe.connectMs(target.hosts.first())?.toDouble() else null
+                // A TCP handshake is one round trip, like a ping. Xray's TUN stack answers TCP handshakes itself,
+                // though, so through Xray only a TLS handshake shows the far end answered.
+                val host = target.hosts.first()
+                val ping = if (!sample || !status.connected) null
+                    else (if (status.engine == "xray") RouteProbe.probe(host).ms else RouteProbe.connectMs(host))?.toDouble()
                 status to ping
             }.getOrNull()
         } ?: return
         if (samplePing && (state.activeId != activeId || applyingNetwork)) return
         val (status, ping) = result
+        // The service keeps a tunnel up across an app restart; adopt it so ping and uptime resume.
+        val liveId = activeId ?: state.profiles.firstOrNull { status.connected && it.name == status.name }?.id
         if (samplePing && activeId != null) watchPath(activeId, status, ping, sample)
         if (status.share != state.shareStatus) {
             when {
@@ -542,15 +564,18 @@ internal class DesktopController(
             }
         }
         val overdue = handshakeOverdueSeconds(status)
+        if (nextPhase == DesktopPhase.CONNECTED && state.exit == null && exitLookup?.isActive != true) lookUpExit(liveId)
         update {
             copy(
-                activeId = activeId.takeIf { nextPhase.isLive },
+                exit = exit.takeIf { nextPhase == DesktopPhase.CONNECTED },
+                activeId = liveId.takeIf { nextPhase.isLive },
+                selectedId = if (liveId != activeId && liveId != null) liveId else selectedId,
                 phase = nextPhase,
                 recoveryRequired = status.phase == "recovery",
                 connectionMessage = overdue?.let {
                     tr("The server has not answered for %s s. It or its port may be blocked; try another tunnel or endpoint.", it)
                 } ?: status.detail,
-                connectionSince = connectionSince.takeIf { nextPhase.isLive },
+                connectionSince = (connectionSince ?: System.currentTimeMillis().takeIf { liveId != activeId }).takeIf { nextPhase.isLive },
                 latencyHistory = if (sample && status.connected) (latencyHistory + ping).takeLast(40) else latencyHistory,
                 session = listOf(
                     DesktopField("Handshake", status.lastHandshakeSeconds?.let { tr("%s s ago", it) } ?: "—"),
@@ -558,6 +583,16 @@ internal class DesktopController(
                     DesktopField("Uploaded", status.txBytes?.let(::formatBytes) ?: "—")
                 )
             )
+        }
+    }
+
+    private var exitLookup: Job? = null
+
+    /** Asks Cloudflare, through the tunnel, which IP and country the internet now sees. */
+    private fun lookUpExit(activeId: String?) {
+        exitLookup = scope.launch {
+            val exit = withContext(Dispatchers.IO) { runCatching { PublicIp.exit() }.getOrNull() } ?: return@launch
+            if (state.activeId == activeId && state.phase == DesktopPhase.CONNECTED) update { copy(exit = exit, publicIp = exit.ip) }
         }
     }
 
@@ -860,7 +895,14 @@ internal class DesktopController(
                 DesktopField(name, runCatching { resolve().toString() }.getOrElse { it.message ?: "Unavailable" })
             }
         }
-        update { copy(engines = engines, engineSummary = "WireGuard | AmneziaWG | Xray") }
+        val service = if (DesktopPlatform.linux) null else withContext(Dispatchers.IO) {
+            when {
+                WindowsService.runningProcessId() != null -> "Installed and running"
+                WindowsService.installed() -> "Installed, not running"
+                else -> "Installs on the first connection"
+            }
+        }
+        update { copy(engines = engines, engineSummary = "WireGuard | AmneziaWG | Xray", networkService = service) }
     }
 
     private fun saveProfile(config: String, name: String, id: String? = null): DesktopProfile {
@@ -931,7 +973,8 @@ internal class DesktopController(
         window.render(state)
     }
 
-    private companion object {
+    internal companion object {
+        const val SHOW_REQUEST = "show.request"
         const val LATENCY_KEY = "latency:"
         const val RELAY_KEY = "relay:"
         const val PATH_MS_KEY = "pathms:"

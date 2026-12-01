@@ -369,6 +369,16 @@ try {
             $data = [IO.File]::ReadAllBytes((Join-Path $session ($adapter + $suffix)))
             $hash = [BitConverter]::ToString([Security.Cryptography.SHA256]::Create().ComputeHash($data)).Replace('-', '')
             if ($hash -ne $manifest.payloadSha) { throw 'The staged tunnel config changed before startup.' }
+            $placeholder = '"@whitegame-physical-interface@"'
+            $text = $encoding.GetString($data)
+            if ($kind -eq 'xray' -and $text.Contains($placeholder)) {
+                # The adapter that carries the default route before the tunnel claims it.
+                $physical = Find-NetRoute -RemoteIPAddress '1.1.1.1' -ErrorAction SilentlyContinue |
+                    Where-Object { $_.InterfaceAlias -and $_.InterfaceAlias -cnotmatch '^WG[0-9a-f]{10}$' } |
+                    Select-Object -Last 1
+                if (!$physical) { throw 'No active internet adapter was found for the tunnel.' }
+                $data = $encoding.GetBytes($text.Replace($placeholder, (ConvertTo-Json -InputObject ([string]$physical.InterfaceAlias))))
+            }
             [IO.File]::WriteAllBytes($configPath, $data)
             $data = $null
             [IO.File]::Delete((Join-Path $session ($adapter + $suffix)))

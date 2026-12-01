@@ -47,6 +47,7 @@ internal sealed interface DesktopAction {
     data class TestGame(val id: String) : DesktopAction
     data class CompareGame(val id: String) : DesktopAction
     data class UpdateCatalog(val url: String) : DesktopAction
+    data object RemoveNetworkService : DesktopAction
     data class AddGame(val name: String, val address: String) : DesktopAction
     data class RemoveGame(val id: String) : DesktopAction
     data class CreateWarp(val testEndpoints: Boolean) : DesktopAction
@@ -163,5 +164,9 @@ internal data class DesktopState(
     val subscription: List<DesktopMeasurement> = emptyList(),
     val subscriptionUrl: String = "",
     val catalogUrl: String = "",
-    val engines: List<DesktopField> = emptyList()
+    val engines: List<DesktopField> = emptyList(),
+    /** Windows only: whether the WhiteGame network service is installed and running. */
+    val networkService: String? = null,
+    /** Where the connected tunnel comes out: the public IP and country Cloudflare sees. */
+    val exit: com.whitegame.app.network.PublicIp.Exit? = null
 )

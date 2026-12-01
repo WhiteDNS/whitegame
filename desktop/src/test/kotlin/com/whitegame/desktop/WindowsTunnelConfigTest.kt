@@ -43,9 +43,19 @@ class WindowsTunnelConfigTest {
         assertEquals(dns, tun.getJSONArray("dns").toList())
         assertEquals(warp.allowedIps, tun.getJSONArray("autoSystemRoutingTable").toList())
         assertEquals(listOf("all"), tun.getJSONArray("autoSystemWfpBlockLeak").toList())
-        assertFalse(root.has("routing"))
+        // Only Xray's own DNS goes direct, so the endpoint name resolves outside the tunnel it opens.
+        val rules = root.getJSONObject("routing").getJSONArray("rules")
+        assertEquals(1, rules.length())
+        assertEquals(listOf("dns-internal"), rules.getJSONObject(0).getJSONArray("inboundTag").toList())
+        assertEquals("direct", rules.getJSONObject(0).getString("outboundTag"))
+        assertEquals("dns-internal", root.getJSONObject("dns").getString("tag"))
         val outbound = root.getJSONArray("outbounds").getJSONObject(0)
         assertEquals("wireguard", outbound.getString("protocol"))
+        // Pinned to the physical adapter; without it the WireGuard UDP loops into the tunnel.
+        assertEquals(PHYSICAL_INTERFACE, outbound.getJSONObject("streamSettings").getJSONObject("sockopt").getString("interface"))
+        assertEquals("127.0.0.1:2408", resolvedEndpoint("localhost:2408").replace("[::1]", "127.0.0.1"))
+        assertEquals("192.0.2.7:51820", resolvedEndpoint("192.0.2.7:51820"))
+        assertEquals("[2001:db8:0:0:0:0:0:1]:443", resolvedEndpoint("[2001:db8::1]:443"))
         assertEquals(listOf(49, 132, 132), outbound.getJSONObject("settings").getJSONArray("reserved").toList())
     }
 
@@ -67,6 +77,14 @@ class WindowsTunnelConfigTest {
         // Xray reports no handshakes; its running state is already end to end.
         assertEquals(true, status("xray", null).connected)
         directory.toFile().deleteRecursively()
+    }
+
+    @Test
+    fun serviceStatusSurvivesThePipe() {
+        val full = WindowsTunnelStatus(true, "WARP", "Xray tunnel running", 10, 20, 3, "running", "on", false, "xray")
+        assertEquals(full, windowsTunnelStatus(JSONObject(full.toJson().toString())))
+        val empty = WindowsTunnelStatus(false, null, "Disconnected", phase = "stopped")
+        assertEquals(empty, windowsTunnelStatus(JSONObject(empty.toJson().toString())))
     }
 
     private val config = AwgConfig.parse("""

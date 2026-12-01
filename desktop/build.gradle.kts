@@ -16,7 +16,7 @@ kotlin {
             "com/whitegame/app/log/**", "com/whitegame/app/connection/Failover.kt",
             "com/whitegame/app/connection/LivePing.kt", "com/whitegame/app/connection/RelayPath.kt",
             "com/whitegame/app/network/PublicIp.kt", "com/whitegame/app/network/ConsoleProxy.kt",
-            "com/whitegame/app/connection/ShareInfo.kt"
+            "com/whitegame/app/connection/ShareInfo.kt", "com/whitegame/app/connection/TunnelDns.kt"
         )
         kotlin.include(
             listOf(
@@ -33,7 +33,7 @@ kotlin {
 sourceSets.named("main") {
     resources.srcDir("../app/src/main/assets")
     resources.srcDir("../app/src/main/res")
-    resources.include("dns.json", "games_online.json", "*.png", "whitegame/*.ps1", "whitegame/*.sh", "font/*.ttf")
+    resources.include("dns.json", "games_online.json", "*.png", "flags/*.png", "whitegame/*.ps1", "whitegame/*.sh", "font/*.ttf")
 }
 
 tasks.processResources {
@@ -45,6 +45,8 @@ dependencies {
     implementation("org.json:json:20240303")
     implementation("com.squareup.okhttp3:okhttp:4.12.0")
     implementation("com.google.zxing:core:3.5.3")
+    // Windows: asks DWM for a dark native title bar to match the dark theme.
+    implementation("net.java.dev.jna:jna-platform:5.14.0")
     implementation(compose.desktop.currentOs)
     testImplementation("junit:junit:4.13.2")
     testImplementation(compose.desktop.uiTestJUnit4)

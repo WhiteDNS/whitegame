@@ -60,7 +60,9 @@ data class WindowsTunnelStatus(
     /** "on" while consoles are shared, an error message when sharing failed, null when not asked. */
     val share: String? = null,
     /** The tunnel is up locally but its server has not answered yet. */
-    val awaitingHandshake: Boolean = false
+    val awaitingHandshake: Boolean = false,
+    /** "wireguard", "amnezia" or "xray" while a Windows tunnel session exists. */
+    val engine: String? = null
 )
 
 /** Privilege is confined to each explicitly started network session. */
@@ -122,7 +124,8 @@ class WindowsTunnels(directory: Path) : AutoCloseable {
             handshake,
             phase = status,
             share = state?.optString("share")?.takeIf(String::isNotEmpty),
-            awaitingHandshake = awaiting
+            awaitingHandshake = awaiting,
+            engine = manifest.optString("kind").takeIf(String::isNotEmpty)
         )
     }
 
@@ -184,7 +187,10 @@ class WindowsTunnels(directory: Path) : AutoCloseable {
             dnsSearchDomains = if (dnsServers.isEmpty()) config.iface.dnsSearchDomains else emptyList()
         ))
         if (config.peers.any { it.reserved.isNotEmpty() }) {
-            val profile = WireGuardProbe.forSpeedTest(overridden)
+            // Resolved now, before the tunnel owns DNS, so Xray never has to look its server up through itself.
+            val profile = WireGuardProbe.forSpeedTest(overridden.copy(peers = overridden.peers.map { peer ->
+                peer.copy(endpoint = peer.endpoint?.let(::resolvedEndpoint))
+            }))
             return xrayBackend(profile, adapter, overridden.iface.dnsServers, overridden.allowedIps, killSwitch, wireGuard = true)
         }
         val updated = windowsWireGuardConfig(overridden, killSwitch)
@@ -366,12 +372,8 @@ class WindowsTunnels(directory: Path) : AutoCloseable {
     }
 }
 
-/**
- * The tunnel's resolvers: the user's choice first, then the profile's own DNS (public ones for a full
- * tunnel without any), so a chosen resolver that refuses the tunnel's exit IP still has a fallback.
- */
 internal fun tunnelDns(chosen: List<String>, profileDns: List<String>, fullTunnel: Boolean): List<String> =
-    (chosen + profileDns.ifEmpty { if (fullTunnel) listOf("1.1.1.1", "8.8.8.8") else emptyList() }).distinct()
+    com.whitegame.app.connection.TunnelDns.servers(chosen, profileDns, fullTunnel)
 
 internal fun windowsWireGuardConfig(config: AwgConfig, killSwitch: Boolean): AwgConfig {
     if (killSwitch) {
@@ -405,7 +407,29 @@ internal fun windowsXrayConfig(
         .put("autoSystemRoutingTable", JSONArray(routes))
         .put("autoOutboundsInterface", "auto")
         .put("autoSystemWfpBlockLeak", JSONArray(if (killSwitch) listOf("all") else listOf("dns", "misconfigtun")))
-    if (wireGuard) root.remove("routing")
+    // Xray's own lookups, such as the WARP endpoint's name, would otherwise go into the very tunnel
+    // they are needed to open, and the endpoint would never resolve.
+    root.getJSONObject("dns").put("tag", "dns-internal")
+    val bootstrap = JSONObject().put("type", "field").put("inboundTag", JSONArray(listOf("dns-internal"))).put("outboundTag", "direct")
+    val rules = if (wireGuard) JSONArray() else root.getJSONObject("routing").getJSONArray("rules")
+    root.put("routing", JSONObject().put("domainStrategy", "AsIs")
+        .put("rules", JSONArray(listOf(bootstrap) + (0 until rules.length()).map(rules::get))))
+    // Xray's WireGuard outbound ignores autoOutboundsInterface, so its UDP would loop back into the
+    // tunnel and the leak filter drops it. Pin it to the physical adapter, which the elevated
+    // supervisor fills in when it starts Xray.
+    if (wireGuard) root.getJSONArray("outbounds").getJSONObject(0)
+        .put("streamSettings", JSONObject().put("sockopt", JSONObject().put("interface", PHYSICAL_INTERFACE)))
     root.put("log", JSONObject().put("loglevel", "warning"))
     return root.toString()
 }
+
+/** Placeholder the Windows supervisor replaces with the adapter that carries the default route. */
+internal const val PHYSICAL_INTERFACE = "@whitegame-physical-interface@"
+
+/** host:port with the host resolved to an address (IPv4 preferred); unchanged if it cannot be resolved. */
+internal fun resolvedEndpoint(endpoint: String): String = runCatching {
+    val (host, port) = AwgConfig.splitHostPort(endpoint)
+    val addresses = InetAddress.getAllByName(host)
+    val ip = addresses.firstOrNull { it is java.net.Inet4Address } ?: addresses.first()
+    if (ip is Inet6Address) "[${ip.hostAddress}]:$port" else "${ip.hostAddress}:$port"
+}.getOrDefault(endpoint)

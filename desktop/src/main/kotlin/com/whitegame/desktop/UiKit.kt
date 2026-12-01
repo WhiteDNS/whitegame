@@ -11,6 +11,7 @@ import androidx.compose.foundation.interaction.collectIsHoveredAsState
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.PaddingValues
@@ -141,12 +142,31 @@ internal fun Card(
 /** Card heading: title plus an optional muted description and trailing actions. */
 @Composable
 internal fun CardHeader(title: String, description: String? = null, trailing: (@Composable RowScope.() -> Unit)? = null) {
-    Row(verticalAlignment = Alignment.CenterVertically) {
-        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-            UiText(title, UiType.cardTitle)
-            if (description != null) UiText(description, UiType.small, ui.mutedForeground)
+    AdaptiveHeader(trailing, Alignment.CenterVertically) {
+        UiText(title, UiType.cardTitle)
+        if (description != null) UiText(description, UiType.small, ui.mutedForeground)
+    }
+}
+
+/** Text beside its actions when there is room; in a narrow window the actions move below the text. */
+@Composable
+private fun AdaptiveHeader(
+    actions: (@Composable RowScope.() -> Unit)?,
+    align: Alignment.Vertical,
+    text: @Composable ColumnScope.() -> Unit
+) {
+    if (actions == null) {
+        Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(4.dp), content = text)
+        return
+    }
+    BoxWithConstraints(Modifier.fillMaxWidth()) {
+        if (maxWidth < 560.dp) Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Column(verticalArrangement = Arrangement.spacedBy(4.dp), content = text)
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically, content = actions)
+        } else Row(verticalAlignment = align, horizontalArrangement = Arrangement.spacedBy(16.dp)) {
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp), content = text)
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically, content = actions)
         }
-        if (trailing != null) Row(horizontalArrangement = Arrangement.spacedBy(8.dp), content = trailing)
     }
 }
 
@@ -170,6 +190,7 @@ internal fun UiButton(
     enabled: Boolean = true,
     icon: Glyph? = null,
     description: String? = null,
+    contentPadding: Dp = size.padding,
 ) {
     val colors = ui
     val interaction = remember { MutableInteractionSource() }
@@ -196,7 +217,7 @@ internal fun UiButton(
             .hoverable(interaction, enabled)
             .clickable(interaction, indication = null, enabled = enabled, role = Role.Button, onClick = onClick)
             .semantics { contentDescription = description?.let(::tr) ?: label }
-            .padding(horizontal = size.padding),
+            .padding(horizontal = contentPadding),
         horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
         verticalAlignment = Alignment.CenterVertically
     ) {
@@ -212,7 +233,8 @@ internal fun UiButton(
 /** Square icon-only button (toolbar actions). */
 @Composable
 internal fun IconButton(glyph: Glyph, description: String, onClick: () -> Unit, enabled: Boolean = true, kind: ButtonKind = ButtonKind.Ghost) {
-    UiButton("", onClick, Modifier.width(32.dp), kind, ButtonSize.Small, enabled, glyph, description)
+    // Square, without the text padding, so the icon keeps its full size.
+    UiButton("", onClick, Modifier.width(32.dp), kind, ButtonSize.Small, enabled, glyph, description, contentPadding = 0.dp)
 }
 
 // ---------------------------------------------------------------- switch and fields
@@ -491,12 +513,9 @@ private fun DrawScope.drawGlyph(glyph: Glyph, tint: Color) {
 /** Page title and muted description with optional actions, WhiteAesther's "Status" header. */
 @Composable
 internal fun PageHeader(title: String, description: String, actions: (@Composable RowScope.() -> Unit)? = null) {
-    Row(verticalAlignment = Alignment.Top) {
-        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-            UiText(title, UiType.pageTitle)
-            UiText(description, UiType.body, ui.mutedForeground)
-        }
-        if (actions != null) Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically, content = actions)
+    AdaptiveHeader(actions, Alignment.Top) {
+        UiText(title, UiType.pageTitle)
+        UiText(description, UiType.body, ui.mutedForeground)
     }
 }
 

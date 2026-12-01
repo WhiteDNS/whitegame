@@ -5,6 +5,8 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsHoveredAsState
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -66,11 +68,20 @@ internal fun StatusPage(page: PageContext) {
         while (state.connectionSince != null) { delay(1000); withFrameMillis { now = System.currentTimeMillis() } }
     }
     PageHeader("Status", "What the tunnel is doing right now.")
-    Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-        StatTile("State", state.phase.label, Modifier.weight(1f), phaseColor(state.phase))
-        StatTile("Tunnel", active?.name ?: "—", Modifier.weight(1f), data = true)
-        StatTile("Latency", if (state.phase == DesktopPhase.CONNECTED) metric(samples.lastOrNull(), "ms") else "—", Modifier.weight(1f), data = true)
-        StatTile("Uptime", if (state.connectionSince == null) "—" else uptime(state.connectionSince, now), Modifier.weight(1f), data = true)
+    BoxWithConstraints(Modifier.fillMaxWidth()) {
+        val tiles: List<@Composable RowScope.() -> Unit> = listOf(
+            { StatTile("State", state.phase.label, Modifier.weight(1f), phaseColor(state.phase)) },
+            { StatTile("Tunnel", active?.name ?: "—", Modifier.weight(1f), data = true) },
+            { StatTile("Latency", if (state.phase == DesktopPhase.CONNECTED) metric(samples.lastOrNull(), "ms") else "—", Modifier.weight(1f), data = true) },
+            { StatTile("Uptime", if (state.connectionSince == null) "—" else uptime(state.connectionSince, now), Modifier.weight(1f), data = true) },
+        )
+        // Four across needs about 160 dp a tile; below that two rows of two keep the values whole.
+        val perRow = if (maxWidth < 680.dp) 2 else 4
+        Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            tiles.chunked(perRow).forEach { row ->
+                Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) { row.forEach { it() } }
+            }
+        }
     }
     Card {
         CardHeader("Live", if (state.phase != DesktopPhase.CONNECTED) "No events yet. Connect to populate this." else
@@ -491,15 +502,16 @@ internal fun GamesPage(page: PageContext) {
 
 @Composable
 private fun GameRow(game: DesktopGame, page: PageContext) {
-    Row(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+    val title: @Composable (Modifier) -> Unit = { modifier ->
+        Column(modifier, verticalArrangement = Arrangement.spacedBy(2.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                UiText(game.title, UiType.bodyStrong, translate = false, maxLines = 1)
+                UiText(game.title, UiType.bodyStrong, modifier = Modifier.weight(1f, fill = false), translate = false, maxLines = 1)
                 if (game.installed) Badge("Installed", ui.primary)
             }
-            if (game.detail.isNotBlank()) UiText(game.detail, UiType.caption, ui.mutedForeground)
+            if (game.detail.isNotBlank()) UiText(game.detail, UiType.caption, ui.mutedForeground, maxLines = 1)
         }
+    }
+    val actions: @Composable RowScope.() -> Unit = {
         if (game.canTest) {
             val following = page.state.pingTarget == game.title
             UiButton(if (following) "Following" else "Follow in match", { page.dispatch(DesktopAction.FollowGame(game.id)) },
@@ -508,6 +520,16 @@ private fun GameRow(game: DesktopGame, page: PageContext) {
             UiButton("Compare routes", { page.dispatch(DesktopAction.CompareGame(game.id)) }, enabled = page.idle, size = ButtonSize.Small)
             if (game.custom) UiButton("Remove", { page.dispatch(DesktopAction.RemoveGame(game.id)) }, size = ButtonSize.Small, kind = ButtonKind.Ghost)
         } else UiText("Not in the catalog · add it under Add your own game", UiType.caption, ui.mutedForeground)
+    }
+    // The buttons need about 420 dp; in a narrower list they go under the title instead of crushing it.
+    BoxWithConstraints(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 10.dp)) {
+        if (maxWidth < 640.dp) Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            title(Modifier.fillMaxWidth())
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically, content = actions)
+        } else Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            title(Modifier.weight(1f))
+            actions()
+        }
     }
     Divider()
 }
@@ -537,6 +559,17 @@ internal fun SettingsPage(page: PageContext) {
     Card {
         CardHeader("Engines")
         if (state.engines.isEmpty()) Notice("Checking the installed tunnel engines…") else KeyValues(state.engines)
+        state.networkService?.let { service ->
+            Divider()
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    UiText("Network service", UiType.bodyStrong)
+                    UiText(service, UiType.small, ui.mutedForeground)
+                }
+                if (service != "Installs on the first connection") UiButton("Remove", { page.dispatch(DesktopAction.RemoveNetworkService) },
+                    enabled = page.idle && !isLive, size = ButtonSize.Small, kind = ButtonKind.Ghost)
+            }
+        }
     }
     Card {
         CardHeader("Log", "Connections, drops, switches and DNS changes since the app opened") {
