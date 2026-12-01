@@ -89,7 +89,7 @@ class TranslationCoverageTest {
             " - Apps on Google Play", "HTTP ", "Cache-Control", "no-cache, no-store", "Accept-Encoding", "Server-Timing",
             "Custom-UDP", "VLESS://", "VMESS://", "VMess", "TROJAN://", "Trojan", "SS://", "Shadowsocks", "Hysteria2",
             "TUIC://", "DNS-Endpoint", "DNS-Tunnel", "UTF-8", "yyyy-MM-dd HH:mm", "d MMM · HH:mm", "Mbps", "White²",
-            "WireGuard | AmneziaWG | Xray", "WireGuard · AmneziaWG", "Android", "API ", "[Interface] …", "Jc / Jmin / Jmax",
+            "WireGuard | AmneziaWG | Xray", "WireGuard · AmneziaWG", "Android", "API ", "[Interface] …", "vless://… vmess://… trojan://… ss://…", "Jc / Jmin / Jmax",
             "WireGuard HTTPS", "Google Play", "VLESS ", "Trojan ", "VMess ", "Shadowsocks ", "Hysteria2 ",
             "[Peer]\nPublicKey = SERVER_PUBLIC_KEY\nAllowedIPs = 0.0.0.0/0, ::/0\n",
             "Endpoint = vpn.example.com:51820\nPersistentKeepalive = 25\n",

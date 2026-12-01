@@ -284,7 +284,6 @@ internal val PERSIAN_ANDROID: Map<String, String> = mapOf(
     "Optional — taken from the endpoint if blank" to "اختیاری؛ اگر خالی بماند از اندپوینت گرفته می‌شود",
     "Configuration" to "کانفیگ",
     "Generate key" to "ساخت کلید",
-    "Paste" to "پیست",
     "Give this key to your server so it can recognise this device." to "این کلید را به سرور خود بدهید تا این دستگاه را بشناسد.",
     "Save tunnel" to "ذخیره تونل",
     "Save changes" to "ذخیره تغییرات",

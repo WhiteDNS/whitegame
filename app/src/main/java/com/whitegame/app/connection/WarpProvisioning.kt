@@ -125,12 +125,13 @@ object WarpProvisioning {
     }
 
     private fun asEndpoint(host: String, port: Int, preservePort: Boolean = false): String {
-        // API revisions return either a host:port or a bare v4/v6 address.
-        if (host.startsWith("[") || host.count { it == ':' } == 1) {
-            runCatching { AwgConfig.splitHostPort(host) }.getOrNull()?.let { (name, originalPort) ->
-                return (if (':' in name) "[$name]" else name) + ":${if (preservePort) originalPort else port}"
-            }
+        // API revisions return a bare v4/v6 address or host:port, where the port may be 0 (unset).
+        val (name, given) = when {
+            host.startsWith("[") -> host.substringAfter('[').substringBefore(']') to host.substringAfter("]:", "").toIntOrNull()
+            host.count { it == ':' } == 1 -> host.substringBefore(':') to host.substringAfter(':').toIntOrNull()
+            else -> host to null
         }
-        return (if (':' in host) "[${host.removeSurrounding("[", "]")}]" else host) + ":$port"
+        val chosen = given?.takeIf { preservePort && it in 1..65535 } ?: port
+        return (if (':' in name) "[$name]" else name) + ":$chosen"
     }
 }

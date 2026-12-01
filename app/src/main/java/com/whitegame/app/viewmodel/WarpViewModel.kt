@@ -41,7 +41,8 @@ class WarpViewModel @Inject constructor(
         private set
     var message by mutableStateOf("")
         private set
-    var endpointsText by mutableStateOf(prefs.getString("endpoints", "").orEmpty())
+    // 7.3.7 and earlier saved addresses like "[162.159.192.6:0]:2408"; drop them so a scan never reuses them.
+    var endpointsText by mutableStateOf(prefs.getString("endpoints", "").orEmpty().takeUnless { ":0]" in it }.orEmpty())
         private set
     var measurements by mutableStateOf<List<Measurement>>(emptyList())
         private set

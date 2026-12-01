@@ -42,6 +42,16 @@ class WarpProvisioningTest {
         assertEquals(privateKey, parsed.iface.privateKey)
     }
 
+    @Test fun zeroPortEndpointsUseTheAdvertisedPorts() {
+        val response = response().apply {
+            getJSONObject("config").getJSONArray("peers").getJSONObject(0).getJSONObject("endpoint")
+                .put("v4", "162.159.192.6:0").put("v6", "[2606:4700:d0::a29f:c006]:0")
+        }
+        assertEquals(listOf("engage.cloudflareclient.com:2408", "162.159.192.6:2408", "162.159.192.6:500",
+            "[2606:4700:d0::a29f:c006]:2408", "[2606:4700:d0::a29f:c006]:500"),
+            WarpProvisioning.fromResponse(privateKey, response).endpoints)
+    }
+
     @Test fun invalidResponseNeverCreatesInventedCredentials() {
         val examples = listOf(
             JSONObject(),

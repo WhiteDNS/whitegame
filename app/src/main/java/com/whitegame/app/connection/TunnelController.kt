@@ -154,6 +154,11 @@ class TunnelController @Inject constructor(
                     _systemDns.value = ev
                     return@collect
                 }
+                if (ev is TunnelBus.Event.Disconnected && ev.stopRequested) {
+                    // Disconnect in a notification or Android revoking the VPN: nothing may bring a VPN back on its own.
+                    dnsJob?.cancel()
+                    _preferredDns.value = null
+                }
                 if (ev.xray != usingXray) return@collect
                 when (ev) {
                     is TunnelBus.Event.Connected -> {
@@ -181,7 +186,8 @@ class TunnelController @Inject constructor(
                         _tunnelDnsServers.value = emptyList()
                         _connectedSince.value = null
                         _stats.value = TunnelStats()
-                        resumeSystemDnsSoon()
+                        // Only the app's own Disconnect keeps DNS applied (see disconnect()); restarting
+                        // here fought outside stops and brought the VPN back after every Disconnect.
                     }
 
                     is TunnelBus.Event.Failed -> {

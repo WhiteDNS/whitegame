@@ -546,7 +546,7 @@ private fun TunnelEditor(
     var touched by remember { mutableStateOf(existing != null) }
 
     LaunchedEffect(conf) {
-        validation = if (touched) vm.validate(conf) else null
+        validation = if (touched && conf.isNotBlank()) vm.validate(conf) else null
     }
 
     // Keyed on the key itself, not the whole text: deriving a public key is a full scalar
@@ -602,15 +602,16 @@ private fun TunnelEditor(
                 conf = it
                 touched = true
             },
-            placeholder = "[Interface] …",
+            placeholder = if (kind == TunnelKind.XRAY) "vless://… vmess://… trojan://… ss://…" else "[Interface] …",
             singleLine = false,
             mono = true,
             minHeight = 260.dp,
             error = validation
         )
 
-        VSpace(Space.sm)
-        Row(horizontalArrangement = Arrangement.spacedBy(Space.sm)) {
+        // Only self-built WireGuard/AmneziaWG configs need a fresh key; WARP keys come from setup.
+        if (kind == TunnelKind.WIREGUARD || kind == TunnelKind.AMNEZIA) {
+            VSpace(Space.sm)
             SecondaryButton(
                 "Generate key",
                 onClick = {
@@ -622,18 +623,7 @@ private fun TunnelEditor(
                     }
                     touched = true
                 },
-                modifier = Modifier.weight(1f),
-                height = 44.dp
-            )
-            SecondaryButton(
-                "Paste",
-                onClick = {
-                    readClipboard(context)?.let {
-                        conf = it
-                        touched = true
-                    }
-                },
-                modifier = Modifier.weight(1f),
+                modifier = Modifier.fillMaxWidth(),
                 height = 44.dp
             )
         }
@@ -792,11 +782,4 @@ private fun AmneziaHelp() {
 internal fun copyToClipboard(context: Context, label: String, text: String) {
     val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager ?: return
     cm.setPrimaryClip(ClipData.newPlainText(label, text))
-}
-
-internal fun readClipboard(context: Context): String? {
-    val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager ?: return null
-    val clip = cm.primaryClip ?: return null
-    if (clip.itemCount == 0) return null
-    return clip.getItemAt(0).coerceToText(context)?.toString()?.takeIf { it.isNotBlank() }
 }
