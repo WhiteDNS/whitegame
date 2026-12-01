@@ -460,7 +460,7 @@ private fun ConnectPanel(state: DesktopState, shell: ShellState, width: Dp) {
                 UiText(measurementValue(state.latencyHistory.lastOrNull(), "").trim().ifEmpty { "—" }, UiType.readout, translate = false)
                 UiText("ms", UiType.body, colors.mutedForeground, Modifier.padding(bottom = 6.dp), translate = false)
             }
-            UiText(tr(state.pingTarget), UiType.caption, colors.mutedForeground, translate = false)
+            UiText(state.pingProbe ?: tr(state.pingTarget), UiType.caption, colors.mutedForeground, translate = false)
             state.exit?.let { ExitLine(it) }
         } else UiText(state.connectionMessage, UiType.small, colors.mutedForeground, maxLines = 3, align = androidx.compose.ui.text.style.TextAlign.Center)
         Spacer(Modifier.weight(1f))

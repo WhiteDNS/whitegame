@@ -43,6 +43,12 @@ internal fun normalizedDnsAddress(input: String): String? {
 
 internal fun reachableThroughTunnel(address: String): Boolean = TunnelDns.reachable(address)
 
+// Windows orders primary and secondary resolvers separately for IPv4 and IPv6.
+internal fun dnsSelectionMatches(selected: List<String>, effective: List<String>): Boolean =
+    selected.groupBy { ':' in it }.all { (ipv6, servers) ->
+        effective.filter { (':' in it) == ipv6 }.take(servers.size) == servers
+    }
+
 internal fun customDnsResolver(
     name: String,
     address: String,

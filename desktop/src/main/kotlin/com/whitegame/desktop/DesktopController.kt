@@ -96,7 +96,8 @@ internal class DesktopController(
         scope.launch {
             while (true) {
                 delay(4_000)
-                if (state.phase.isLive && !applyingNetwork) refreshSession(samplePing = true)
+                if (!applyingNetwork && (state.phase.isLive || state.systemDnsSession ||
+                        (!DesktopPlatform.linux && state.preferredDns != null))) refreshSession(samplePing = true)
             }
         }
         // A second launch leaves this file instead of starting another copy; bring the window back for it.
@@ -186,7 +187,7 @@ internal class DesktopController(
                 is DesktopAction.FollowGame -> {
                     store.put("pingTargetGame" to action.id)
                     pingWindow.clear()
-                    update { copy(pingTarget = pingTarget().name, pingStats = null) }
+                    update { copy(pingTarget = pingTarget().name, pingProbe = null, pingStats = null, latencyHistory = emptyList()) }
                 }
                 is DesktopAction.SetRelay -> setRelay(action.id, action.address)
                 is DesktopAction.ShareThrough -> {
@@ -322,7 +323,8 @@ internal class DesktopController(
     private suspend fun connect(
         first: DesktopProfile,
         alreadyTried: Set<String> = emptySet(),
-        triedPaths: MutableSet<String> = mutableSetOf()
+        triedPaths: MutableSet<String> = mutableSetOf(),
+        preferredDns: String? = state.preferredDns
     ) {
         val tried = alreadyTried.toMutableSet()
         var profile = first
@@ -331,8 +333,8 @@ internal class DesktopController(
             tried += profile.id
             path?.let { triedPaths += profile.id + "|" + it }
             try {
-                connectOnce(profile, path)
-                EventLog.info(tr("Connected · %s", profile.name))
+                connectOnce(profile, path, preferredDns)
+                EventLog.info(tr("Tunnel started · %s", profile.name))
                 return
             } catch (e: CancellationException) {
                 throw e
@@ -483,16 +485,16 @@ internal class DesktopController(
         return (chosen + fallbacks).distinct().take(maxOf(3, chosen.size))
     }
 
-    private suspend fun connectOnce(profile: DesktopProfile, path: String?) {
+    private suspend fun connectOnce(profile: DesktopProfile, path: String?, preferredDns: String?) {
         val previousId = state.activeId
         update { copy(phase = DesktopPhase.CONNECTING, activeId = profile.id, connectionMessage = "Waiting for the system…") }
         try {
             // Only the resolvers the user picked: the fastest ones from a DNS test were measured outside
             // the tunnel, and LAN-only ones (such as 10.202.10.10) cannot answer through it.
-            val chosen = dnsAddressList(state.preferredDns).orEmpty()
+            val chosen = dnsAddressList(preferredDns).orEmpty()
             val dns = chosen.filter(::reachableThroughTunnel)
             if (dns.size < chosen.size) {
-                EventLog.warn(tr("%s cannot be reached through the tunnel, so the tunnel's own DNS is used", (chosen - dns.toSet()).joinToString(", ")))
+                EventLog.warn(tr("Local DNS unavailable through the tunnel · %s", (chosen - dns.toSet()).joinToString(", ")))
             }
             val killSwitch = state.killSwitch
             val reconnect = state.autoReconnect
@@ -501,7 +503,7 @@ internal class DesktopController(
                 if (relay == null) text else RelayPath.apply(AwgConfig.parse(text), relay).toConfText()
             }
             pingWindow.clear()
-            update { copy(activePath = path, pingStats = null, exit = null) }
+            update { copy(activePath = path, pingProbe = null, pingStats = null, exit = null) }
             val share = state.shareAdapter
             withContext(Dispatchers.IO) { tunnels.connect(profile.name, config, killSwitch, reconnect, dns, share) }
             lastAnswerAt = System.currentTimeMillis()
@@ -524,21 +526,26 @@ internal class DesktopController(
 
     private suspend fun refreshSession(samplePing: Boolean = false) {
         val activeId = state.activeId
-        val sample = samplePing && state.profiles.any { it.id == activeId && it.fullTunnel }
+        val profiles = state.profiles
         val target = pingTarget()
+        val host = target.hosts.first()
         val result = withContext(Dispatchers.IO) {
             runCatching {
                 val status = tunnels.status()
+                val liveId = activeId ?: profiles.firstOrNull { status.connected && it.name == status.name }?.id
+                val fullTunnel = profiles.any { it.id == liveId && it.fullTunnel }
+                val method = if (status.engine == "xray") "TLS" else "TCP"
                 // A TCP handshake is one round trip, like a ping. Xray's TUN stack answers TCP handshakes itself,
                 // though, so through Xray only a TLS handshake shows the far end answered.
-                val host = target.hosts.first()
-                val ping = if (!sample || !status.connected) null
-                    else (if (status.engine == "xray") RouteProbe.probe(host).ms else RouteProbe.connectMs(host))?.toDouble()
-                status to ping
+                val ping = if (!samplePing || !fullTunnel || !status.connected) null
+                    else (if (method == "TLS") RouteProbe.probe(host).ms else RouteProbe.connectMs(host))?.toDouble()
+                Triple(status, ping, if (fullTunnel && status.connected) "$method · $host:443" else null)
             }.getOrNull()
         } ?: return
         if (samplePing && (state.activeId != activeId || applyingNetwork)) return
-        val (status, ping) = result
+        val (status, ping, probe) = result
+        if (samplePing && target != pingTarget()) return
+        val sample = samplePing && probe != null
         // The service keeps a tunnel up across an app restart; adopt it so ping and uptime resume.
         val liveId = activeId ?: state.profiles.firstOrNull { status.connected && it.name == status.name }?.id
         if (samplePing && activeId != null) watchPath(activeId, status, ping, sample)
@@ -572,6 +579,9 @@ internal class DesktopController(
                 selectedId = if (liveId != activeId && liveId != null) liveId else selectedId,
                 phase = nextPhase,
                 recoveryRequired = status.phase == "recovery",
+                windowsDns = status.dnsServers,
+                systemDnsSession = status.systemDnsSession,
+                pingProbe = probe,
                 connectionMessage = overdue?.let {
                     tr("The server has not answered for %s s. It or its port may be blocked; try another tunnel or endpoint.", it)
                 } ?: status.detail,
@@ -736,25 +746,38 @@ internal class DesktopController(
 
     /** [address] is one resolver or a primary and secondary list, e.g. "1.1.1.1, 8.8.8.8". */
     private suspend fun applyDns(address: String?) {
-        val resolver = address?.let {
-            val list = requireNotNull(dnsAddressList(it)?.takeIf { l -> l.size in 1..3 }) {
+        val chosen = address?.let {
+            requireNotNull(dnsAddressList(it)?.takeIf { l -> l.size in 1..3 }) {
                 "Enter one to three resolver IPs separated by commas."
             }
-            list.joinToString(", ")
-        }
+        }.orEmpty()
+        val resolver = chosen.takeIf { it.isNotEmpty() }?.joinToString(", ")
         val active = state.profiles.firstOrNull { it.id == state.activeId }
-        if (active != null && state.phase.isLive) {
+        val throughTunnel = active != null && state.phase.isLive
+        if (active != null && throughTunnel) {
             withContext(Dispatchers.IO) { tunnels.restoreDns() }
-            preference("preferredDns", resolver) { copy(preferredDns = resolver) }
-            connect(active)
+            connect(active, preferredDns = resolver)
         } else {
-            withContext(Dispatchers.IO) {
-                if (resolver == null) tunnels.restoreDns() else tunnels.applyDns(dnsServers(resolver))
+            try {
+                withContext(Dispatchers.IO) {
+                    if (resolver == null) tunnels.restoreDns()
+                    else tunnels.applyDns(if (DesktopPlatform.linux) dnsServers(resolver) else chosen)
+                }
+            } finally {
+                if (!DesktopPlatform.linux) refreshSession()
             }
-            preference("preferredDns", resolver) { copy(preferredDns = resolver) }
         }
-        if (resolver != null) EventLog.info(tr("DNS set to %s", resolver))
-        notice(if (address == null) "Restored the default DNS settings." else tr("Using DNS %s.", address))
+        preference("preferredDns", resolver) { copy(preferredDns = resolver) }
+        val skipped = if (throughTunnel) chosen.filterNot(::reachableThroughTunnel) else emptyList()
+        when {
+            resolver == null -> notice(if (throughTunnel) tr("Restored the tunnel's default DNS.") else "Restored the default DNS settings.")
+            skipped.isNotEmpty() -> notice(tr("Local DNS unavailable through the tunnel · %s", skipped.joinToString(", ")))
+            state.appliedDns == null -> notice(tr("Windows could not confirm the selected DNS."))
+            else -> {
+                EventLog.info(tr("DNS set to %s", resolver))
+                notice(tr("Using DNS %s.", resolver))
+            }
+        }
     }
 
     private suspend fun loadCatalog() {

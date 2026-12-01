@@ -47,6 +47,15 @@ class DesktopDnsTest {
     }
 
     @Test
+    fun requiresTheSelectedDnsInOrderWithinEachAddressFamily() {
+        val choice = listOf("192.0.2.2", "192.0.2.1", "2001:db8::1")
+        assertTrue(dnsSelectionMatches(choice, listOf("2001:db8::1", "192.0.2.2", "192.0.2.1", "192.0.2.3")))
+        assertFalse(dnsSelectionMatches(choice, emptyList()))
+        assertFalse(dnsSelectionMatches(choice, listOf("192.0.2.1", "192.0.2.2", "2001:db8::1")))
+        assertFalse(dnsSelectionMatches(choice, listOf("192.0.2.2", "192.0.2.1")))
+    }
+
+    @Test
     fun keepsLanOnlyResolversOutOfTheTunnel() {
         for (lan in listOf("10.202.10.10", "192.168.1.1", "172.16.0.53", "100.64.0.1", "127.0.0.1", "169.254.1.1", "fd00::53", "fe80::1")) {
             assertFalse(lan, reachableThroughTunnel(lan))

@@ -267,6 +267,7 @@ internal fun WindowsTunnelStatus.toJson(): JSONObject = JSONObject()
     .put("connected", connected).put("name", name).put("detail", detail)
     .put("rx", rxBytes).put("tx", txBytes).put("handshake", lastHandshakeSeconds)
     .put("phase", phase).put("share", share).put("awaitingHandshake", awaitingHandshake).put("engine", engine)
+    .put("dns", JSONArray(dnsServers)).put("systemDnsSession", systemDnsSession)
 
 internal fun windowsTunnelStatus(json: JSONObject): WindowsTunnelStatus = WindowsTunnelStatus(
     json.optBoolean("connected"),
@@ -278,7 +279,9 @@ internal fun windowsTunnelStatus(json: JSONObject): WindowsTunnelStatus = Window
     json.optString("phase").ifBlank { null },
     json.optString("share").ifBlank { null },
     json.optBoolean("awaitingHandshake"),
-    json.optString("engine").ifBlank { null }
+    json.optString("engine").ifBlank { null },
+    readDnsAddresses(json.optJSONArray("dns")),
+    json.optBoolean("systemDnsSession")
 )
 
 // ---------------------------------------------------------------- the app's side

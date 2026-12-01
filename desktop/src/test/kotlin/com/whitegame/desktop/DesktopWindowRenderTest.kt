@@ -4,6 +4,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.test.assertCountEquals
+import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
@@ -65,6 +66,26 @@ class DesktopWindowRenderTest {
         compose.onNodeWithContentDescription("Example catalog resolver", substring = true).performScrollTo().performClick()
         // Both the list row and the selected resolver's details report the failure.
         compose.onAllNodesWithText("No response", useUnmergedTree = true).assertCountEquals(2)
+    }
+
+    @Test
+    fun windowsDnsShowsAppliedOnlyWhileTheResolverIsConfirmed() {
+        assumeFalse(DesktopPlatform.linux)
+        val actions = mutableListOf<DesktopAction>()
+        val address = "192.0.2.10"
+        var state by mutableStateOf(DesktopState(preferredDns = address,
+            resolvers = listOf(DesktopDnsResolver("catalog", "Example resolver", address))))
+        val shell = ShellState { actions += it }
+        shell.navigate(DesktopPage.NETWORK, DesktopNetworkTab.DNS)
+        compose.setContent { DesktopRoot(state, shell) }
+
+        compose.onNodeWithText("Use DNS").performScrollTo().performClick()
+        assertEquals(DesktopAction.ApplyDns(address), actions.single())
+        state = state.copy(windowsDns = listOf(address), systemDnsSession = true)
+        compose.onNodeWithContentDescription("Applied").assertIsNotEnabled()
+        state = state.copy(windowsDns = emptyList())
+        compose.onNodeWithText("DNS could not be confirmed").assertExists()
+        compose.onNodeWithText("Use DNS").assertExists()
     }
 
     @Test

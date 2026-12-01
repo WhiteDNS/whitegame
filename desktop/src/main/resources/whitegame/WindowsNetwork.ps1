@@ -220,8 +220,7 @@ function Read-StaticDns($guid, $family) {
     Dns-ServerList (($static -join ',') -split '[,\s]+')
 }
 
-function Save-And-ApplyDns {
-    $changes = @()
+function Get-DnsChanges {
     $adapters = @(Get-NetRoute -DestinationPrefix @('0.0.0.0/0', '::/0') -ErrorAction SilentlyContinue |
         Select-Object -ExpandProperty InterfaceIndex -Unique)
     foreach ($index in $adapters) {
@@ -233,21 +232,43 @@ function Save-And-ApplyDns {
             if (!$applied.Count) { continue }
             $entry = Get-DnsClientServerAddress -InterfaceIndex $index -AddressFamily $family -ErrorAction SilentlyContinue
             if (!$entry) { continue }
-            $original = @(Read-StaticDns $guid $family)
-            $changes += @{ guid = $guid.ToString(); family = $family; original = $original; applied = $applied }
+            @{ guid = $guid.ToString(); family = $family; applied = $applied; entry = $entry }
         }
     }
+}
+
+function Save-And-ApplyDns {
+    $changes = @(Get-DnsChanges)
     if (!$changes.Count) { throw 'No active Windows adapter supports the selected DNS addresses.' }
-    [IO.File]::WriteAllText($dnsPath, (ConvertTo-Json -InputObject $changes -Depth 4 -Compress), $encoding)
+    $snapshot = @($changes | ForEach-Object {
+        @{ guid = $_.guid; family = $_.family; applied = $_.applied; original = @(Read-StaticDns $_.guid $_.family) }
+    })
+    [IO.File]::WriteAllText($dnsPath, (ConvertTo-Json -InputObject $snapshot -Depth 4 -Compress), $encoding)
     foreach ($change in $changes) {
-        if (!(Keep-Running)) { return }
-        $network = Get-NetAdapter -IncludeHidden | Where-Object { [guid]$_.InterfaceGuid -eq [guid]$change.guid } |
-            Select-Object -First 1
-        if (!$network) { throw 'The active Windows network adapter changed.' }
-        $entry = Get-DnsClientServerAddress -InterfaceIndex $network.ifIndex -AddressFamily $change.family
-        Set-DnsClientServerAddress -InputObject $entry -ServerAddresses $change.applied
+        if (!(Keep-Running)) { break }
+        $network = Get-NetAdapter -InterfaceIndex $change.entry.InterfaceIndex -IncludeHidden -ErrorAction SilentlyContinue
+        if (!$network -or [guid]$network.InterfaceGuid -ne [guid]$change.guid) {
+            throw 'The active Windows network adapter changed.'
+        }
+        Set-DnsClientServerAddress -InputObject $change.entry -ServerAddresses $change.applied
+        $entry = Get-DnsClientServerAddress -InterfaceIndex $change.entry.InterfaceIndex -AddressFamily $change.family
+        if (((Dns-ServerList $entry.ServerAddresses) -join ',') -ne ($change.applied -join ',')) {
+            throw "Windows did not apply the requested $($change.family) DNS settings."
+        }
     }
     Clear-DnsClientCache
+    return $snapshot
+}
+
+function Read-AppliedDns($snapshot) {
+    $changes = @(Get-DnsChanges)
+    if (!$changes.Count) { return }
+    foreach ($change in $changes) {
+        if (!($snapshot | Where-Object { $_.guid -eq $change.guid -and $_.family -eq $change.family }) -or
+            ((Dns-ServerList $change.entry.ServerAddresses) -join ',') -ne ($change.applied -join ',')) { return }
+    }
+    $verified = @($changes | ForEach-Object { $_.applied } | Select-Object -Unique)
+    $manifest.servers | Where-Object { [Net.IPAddress]::Parse($_).ToString() -in $verified }
 }
 
 function Restore-Dns {
@@ -255,30 +276,34 @@ function Restore-Dns {
     # Windows PowerShell emits a JSON array as one object on the pipeline.
     $changes = ConvertFrom-Json -InputObject ([IO.File]::ReadAllText($dnsPath, $encoding))
     $allAdapters = @(Get-NetAdapter -IncludeHidden)
+    $restoreFailures = @()
     foreach ($change in $changes) {
-        $network = $allAdapters | Where-Object { [guid]$_.InterfaceGuid -eq [guid]$change.guid } | Select-Object -First 1
-        if (!$network) { throw 'Reconnect the Windows network adapter and restore DNS again.' }
-        $configured = @(Read-StaticDns $change.guid $change.family)
-        if (($configured -join ',') -ne ((Dns-ServerList $change.applied) -join ',')) { continue }
-        $entry = Get-DnsClientServerAddress -InterfaceIndex $network.ifIndex -AddressFamily $change.family
-        $original = @(Dns-ServerList $change.original)
-        if ($original.Count -gt 0) {
-            Set-DnsClientServerAddress -InputObject $entry -ServerAddresses $original
-        } else {
-            Set-DnsClientServerAddress -InputObject $entry -ResetServerAddresses
-        }
-        $restored = @(Read-StaticDns $change.guid $change.family)
-        if (($restored -join ',') -ne ($original -join ',')) {
-            throw "Windows did not restore the previous $($change.family) DNS configuration."
-        }
-        if ($original.Count -gt 0) {
+        try {
+            $network = $allAdapters | Where-Object { [guid]$_.InterfaceGuid -eq [guid]$change.guid } | Select-Object -First 1
+            if (!$network) { throw 'Reconnect the Windows network adapter and restore DNS again.' }
+            $configured = @(Read-StaticDns $change.guid $change.family)
+            if (($configured -join ',') -ne ((Dns-ServerList $change.applied) -join ',')) { continue }
             $entry = Get-DnsClientServerAddress -InterfaceIndex $network.ifIndex -AddressFamily $change.family
-            if (((Dns-ServerList $entry.ServerAddresses) -join ',') -ne ($original -join ',')) {
-                throw "Windows did not restore the previous $($change.family) resolver list."
+            $original = @(Dns-ServerList $change.original)
+            if ($original.Count -gt 0) {
+                Set-DnsClientServerAddress -InputObject $entry -ServerAddresses $original
+            } else {
+                Set-DnsClientServerAddress -InputObject $entry -ResetServerAddresses
             }
-        }
+            $restored = @(Read-StaticDns $change.guid $change.family)
+            if (($restored -join ',') -ne ($original -join ',')) {
+                throw "Windows did not restore the previous $($change.family) DNS configuration."
+            }
+            if ($original.Count -gt 0) {
+                $entry = Get-DnsClientServerAddress -InterfaceIndex $network.ifIndex -AddressFamily $change.family
+                if (((Dns-ServerList $entry.ServerAddresses) -join ',') -ne ($original -join ',')) {
+                    throw "Windows did not restore the previous $($change.family) resolver list."
+                }
+            }
+        } catch { $restoreFailures += $_.Exception.Message }
     }
     Clear-DnsClientCache
+    if ($restoreFailures.Count) { throw ($restoreFailures -join ' ') }
 }
 
 function Set-ConsoleSharing($enable) {
@@ -360,10 +385,19 @@ try {
         New-PrivateDirectory
         $ownsSession = $true
         if ($kind -eq 'dns') {
-            Save-And-ApplyDns
+            $dnsSnapshot = @(Save-And-ApplyDns)
+            $applied = @(Read-AppliedDns $dnsSnapshot)
+            if (Keep-Running) {
+                if ($applied.Count -ne $manifest.servers.Count) { throw 'Windows did not apply all selected DNS addresses.' }
+                Write-Status 'running' 'Windows DNS override is active.' @{ dns = $applied }
+            }
             while (Keep-Running) {
-                Write-Status 'running' 'Windows DNS override is active.'
                 Start-Sleep -Seconds 2
+                if (!(Keep-Running)) { break }
+                $applied = @()
+                try { $applied = @(Read-AppliedDns $dnsSnapshot) } catch { }
+                if ($applied.Count -ne $manifest.servers.Count) { $applied = @() }
+                Write-Status 'running' 'Windows DNS override session' @{ dns = $applied }
             }
         } else {
             $data = [IO.File]::ReadAllBytes((Join-Path $session ($adapter + $suffix)))
@@ -408,6 +442,10 @@ try {
                 }
                 $counters = @{}
                 try { $counters = Read-TunnelCounters } catch { }
+                try {
+                    $network = Get-NetAdapter -Name $adapter -IncludeHidden
+                    $counters['dns'] = @(Dns-ServerList (Get-DnsClientServerAddress -InterfaceIndex $network.ifIndex).ServerAddresses)
+                } catch { }
                 if ($shareState) { $counters['share'] = $shareState }
                 $detail = if ($kind -eq 'xray') { 'Xray tunnel running' }
                     elseif ($counters.ContainsKey('handshake')) { 'Tunnel running' }

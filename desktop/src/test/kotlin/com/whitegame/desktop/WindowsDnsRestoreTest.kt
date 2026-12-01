@@ -13,6 +13,30 @@ import java.util.concurrent.TimeUnit
 class WindowsDnsRestoreTest {
     @Test
     fun restoresDhcpAndStaticResolversWithoutOverwritingIndependentChanges() {
+        val result = runScenario("restore")
+        assertEquals("[10,11]", result.getJSONArray("calls").toString())
+        assertEquals("192.0.2.53", result.getString("dhcp"))
+        assertEquals(java.net.InetAddress.getByName("2620:fe::fe"), java.net.InetAddress.getByName(result.getString("static")))
+        assertEquals("9.9.9.9", result.getString("independent"))
+    }
+
+    @Test
+    fun rejectsUnchangedDnsAndRestoresOtherAdaptersAfterPartialApply() {
+        val result = runScenario("apply")
+        assertTrue(result.getString("failure"), result.getString("failure").contains("IPv4 DNS"))
+        assertEquals("192.0.2.53", result.getString("dhcp"))
+        assertEquals("9.9.9.9", result.getString("independent"))
+    }
+
+    @Test
+    fun withdrawsAppliedStatusWhenTheActiveAdapterChanges() {
+        val result = runScenario("switch")
+        assertEquals("[\"203.0.113.53\"]", result.getJSONArray("verified").toString())
+        assertEquals(0, result.getJSONArray("afterSwitch").length())
+        assertEquals("192.0.2.53", result.getString("dhcp"))
+    }
+
+    private fun runScenario(scenario: String): JSONObject {
         assumeTrue(System.getProperty("os.name").startsWith("Windows"))
         val directory = Files.createTempDirectory("whitegame-dns-restore-")
         val helper = directory.resolve("WindowsNetwork.ps1")
@@ -33,7 +57,7 @@ class WindowsDnsRestoreTest {
                 foreach (${'$'}function in ${'$'}ast.FindAll({
                     param(${'$'}node)
                     ${'$'}node -is [Management.Automation.Language.FunctionDefinitionAst] -and
-                        ${'$'}node.Name -in @('Dns-ServerList', 'Restore-Dns')
+                        ${'$'}node.Name -in @('Dns-ServerList', 'Get-DnsChanges', 'Save-And-ApplyDns', 'Read-AppliedDns', 'Restore-Dns')
                 }, ${'$'}false)) {
                     . ([ScriptBlock]::Create(${'$'}function.Extent.Text))
                 }
@@ -44,23 +68,30 @@ class WindowsDnsRestoreTest {
                 ${'$'}script:effective = @{ 10 = @('1.1.1.1', '1.0.0.1'); 11 = @('2606:4700:4700::1111'); 12 = @('9.9.9.9') }
                 ${'$'}script:configured = @{ 10 = ${'$'}effective[10]; 11 = ${'$'}effective[11]; 12 = ${'$'}effective[12] }
                 ${'$'}script:requests = @()
+                ${'$'}manifest = @{ servers = @('203.0.113.53') }
+                ${'$'}scenario = '$scenario'
                 ${'$'}rows = @(
                     @{ guid = ${'$'}a; family = 'IPv4'; applied = ${'$'}effective[10]; original = @() },
                     @{ guid = ${'$'}b; family = 'IPv6'; applied = ${'$'}effective[11]; original = @('2620:fe::fe') },
                     @{ guid = ${'$'}c; family = 'IPv4'; applied = @('1.1.1.1'); original = @() }
                 )
                 [IO.File]::WriteAllText(${'$'}dnsPath, (ConvertTo-Json -InputObject ${'$'}rows -Depth 4), ${'$'}encoding)
-                function Get-NetAdapter([switch]${'$'}IncludeHidden) {
-                    [PSCustomObject]@{ InterfaceGuid = ${'$'}a; ifIndex = 10 }
-                    [PSCustomObject]@{ InterfaceGuid = ${'$'}b; ifIndex = 11 }
-                    [PSCustomObject]@{ InterfaceGuid = ${'$'}c; ifIndex = 12 }
+                ${'$'}script:route = @(10, 12)
+                function Get-NetRoute { ${'$'}script:route | ForEach-Object { [pscustomobject]@{ InterfaceIndex = ${'$'}_ } } }
+                function Get-NetAdapter([int]${'$'}InterfaceIndex, [switch]${'$'}IncludeHidden) {
+                    @(
+                        [PSCustomObject]@{ InterfaceGuid = ${'$'}a; ifIndex = 10; Status = 'Up' }
+                        [PSCustomObject]@{ InterfaceGuid = ${'$'}b; ifIndex = 11; Status = 'Up' }
+                        [PSCustomObject]@{ InterfaceGuid = ${'$'}c; ifIndex = 12; Status = 'Up' }
+                    ) | Where-Object { !${'$'}InterfaceIndex -or ${'$'}_.ifIndex -eq ${'$'}InterfaceIndex }
                 }
                 function Get-DnsClientServerAddress([int]${'$'}InterfaceIndex, ${'$'}AddressFamily) {
-                    [PSCustomObject]@{ Index = ${'$'}InterfaceIndex; ServerAddresses = ${'$'}effective[${'$'}InterfaceIndex] }
+                    [PSCustomObject]@{ InterfaceIndex = ${'$'}InterfaceIndex; ServerAddresses = ${'$'}effective[${'$'}InterfaceIndex] }
                 }
                 function Set-DnsClientServerAddress(${'$'}InputObject, [string[]]${'$'}ServerAddresses, [switch]${'$'}ResetServerAddresses) {
-                    ${'$'}index = ${'$'}InputObject.Index
+                    ${'$'}index = ${'$'}InputObject.InterfaceIndex
                     ${'$'}script:requests += ${'$'}index
+                    if (${'$'}scenario -eq 'apply' -and ${'$'}index -eq 12) { return }
                     if (${'$'}ResetServerAddresses) {
                         ${'$'}script:configured[${'$'}index] = @()
                         ${'$'}script:effective[${'$'}index] = @('192.0.2.53')
@@ -74,16 +105,32 @@ class WindowsDnsRestoreTest {
                     Dns-ServerList ${'$'}script:configured[${'$'}entry.ifIndex]
                 }
                 function Clear-DnsClientCache {}
+                function Keep-Running { ${'$'}true }
 
+                ${'$'}failure = ''
+                ${'$'}verified = @()
+                ${'$'}afterSwitch = @()
+                if (${'$'}scenario -ne 'restore') {
+                    ${'$'}effective[10] = @('192.0.2.53')
+                    ${'$'}configured[10] = @()
+                    if (${'$'}scenario -eq 'switch') { ${'$'}script:route = @(10) }
+                    try {
+                        ${'$'}saved = @(Save-And-ApplyDns)
+                        ${'$'}verified = @(Read-AppliedDns ${'$'}saved)
+                        ${'$'}script:route = @(12)
+                        ${'$'}afterSwitch = @(Read-AppliedDns ${'$'}saved)
+                    } catch { ${'$'}failure = ${'$'}_.Exception.Message }
+                }
                 Restore-Dns
-                @{ calls = ${'$'}requests; dhcp = ${'$'}effective[10][0]; static = ${'$'}effective[11][0]; independent = ${'$'}effective[12][0] } |
+                @{ calls = ${'$'}requests; dhcp = ${'$'}effective[10][0]; static = ${'$'}effective[11][0]; independent = ${'$'}effective[12][0];
+                    failure = ${'$'}failure; verified = ${'$'}verified; afterSwitch = ${'$'}afterSwitch } |
                     ConvertTo-Json -Compress
             """.trimIndent()
             val command = Base64.getEncoder().encodeToString(script.toByteArray(Charsets.UTF_16LE))
             val process = ProcessBuilder("powershell.exe", "-NoProfile", "-NonInteractive", "-EncodedCommand", command)
                 .redirectErrorStream(true).start()
             val output = CompletableFuture.supplyAsync { process.inputStream.bufferedReader().use { it.readText() } }
-            val result = try {
+            return try {
                 assertTrue("Windows PowerShell timed out.", process.waitFor(15, TimeUnit.SECONDS))
                 val report = output.get(2, TimeUnit.SECONDS)
                 assertEquals(report, 0, process.exitValue())
@@ -93,10 +140,6 @@ class WindowsDnsRestoreTest {
             } finally {
                 if (process.isAlive) process.destroyForcibly()
             }
-            assertEquals("[10,11]", result.getJSONArray("calls").toString())
-            assertEquals("192.0.2.53", result.getString("dhcp"))
-            assertEquals(java.net.InetAddress.getByName("2620:fe::fe"), java.net.InetAddress.getByName(result.getString("static")))
-            assertEquals("9.9.9.9", result.getString("independent"))
         } finally {
             Files.deleteIfExists(snapshot)
             Files.deleteIfExists(helper)

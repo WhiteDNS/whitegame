@@ -62,7 +62,9 @@ data class WindowsTunnelStatus(
     /** The tunnel is up locally but its server has not answered yet. */
     val awaitingHandshake: Boolean = false,
     /** "wireguard", "amnezia" or "xray" while a Windows tunnel session exists. */
-    val engine: String? = null
+    val engine: String? = null,
+    val dnsServers: List<String> = emptyList(),
+    val systemDnsSession: Boolean = false
 )
 
 /** Privilege is confined to each explicitly started network session. */
@@ -102,14 +104,16 @@ class WindowsTunnels(directory: Path) : AutoCloseable {
     fun disconnect() = stop(tunnel)
 
     fun status(): WindowsTunnelStatus {
+        val systemDnsSession = Files.isDirectory(dns)
         val manifest = read(tunnel.resolve("session.json"))
-            ?: return WindowsTunnelStatus(false, null, "Disconnected", phase = "stopped")
+            ?: return WindowsTunnelStatus(false, null, "Disconnected", phase = "stopped",
+                dnsServers = currentDns(), systemDnsSession = systemDnsSession)
         val state = read(tunnel.resolve("status.json"))
         val status = state?.optString("phase")
         if (status in setOf("starting", "running", "stopping") && !fresh(tunnel)) {
             return WindowsTunnelStatus(
                 false, manifest.optString("name"), "The Windows tunnel supervisor stopped. Disconnect to clean up.",
-                phase = "recovery"
+                phase = "recovery", systemDnsSession = systemDnsSession
             )
         }
         val handshake = state?.optLong("handshake", -1)?.takeIf { it >= 0 }
@@ -125,7 +129,9 @@ class WindowsTunnels(directory: Path) : AutoCloseable {
             phase = status,
             share = state?.optString("share")?.takeIf(String::isNotEmpty),
             awaitingHandshake = awaiting,
-            engine = manifest.optString("kind").takeIf(String::isNotEmpty)
+            engine = manifest.optString("kind").takeIf(String::isNotEmpty),
+            dnsServers = if (status == "running") readDnsAddresses(state.optJSONArray("dns")) else currentDns(),
+            systemDnsSession = systemDnsSession
         )
     }
 
@@ -137,7 +143,6 @@ class WindowsTunnels(directory: Path) : AutoCloseable {
             return
         }
         check(status().phase != "running") { "Disconnect the active tunnel before changing Windows DNS." }
-        if (currentDns() == servers) return
         restoreDns()
         start(dns, JSONObject().put("kind", "dns").put("servers", JSONArray(servers)), null, null)
     }
@@ -147,9 +152,8 @@ class WindowsTunnels(directory: Path) : AutoCloseable {
 
     fun currentDns(): List<String> {
         val state = read(dns.resolve("status.json"))
-        val addresses = read(dns.resolve("session.json"))?.optJSONArray("servers")
-        if (state?.optString("phase") != "running" || !fresh(dns) || addresses == null) return emptyList()
-        return (0 until addresses.length()).map(addresses::getString)
+        if (state?.optString("phase") != "running" || !fresh(dns)) return emptyList()
+        return readDnsAddresses(state.optJSONArray("dns"))
     }
 
     @Synchronized
@@ -359,18 +363,14 @@ class WindowsTunnels(directory: Path) : AutoCloseable {
         fun sha256(value: ByteArray): String =
             MessageDigest.getInstance("SHA-256").digest(value).joinToString("") { "%02x".format(it) }
 
-        fun normalizeDns(addresses: List<String>): List<String> = addresses.distinct().map { address ->
-            val parsed = when {
-                address.matches(Regex("(?:[0-9]{1,3}\\.){3}[0-9]{1,3}")) &&
-                    address.split('.').all { it.toInt() <= 255 } -> InetAddress.getByName(address)
-                ':' in address && address.matches(Regex("[0-9a-fA-F:.]+")) ->
-                    runCatching { InetAddress.getByName(address) }.getOrNull() as? Inet6Address
-                else -> null
-            }
-            parsed?.hostAddress ?: throw ConfigException("Enter numeric IPv4 or IPv6 DNS server addresses.")
-        }
+        fun normalizeDns(addresses: List<String>): List<String> = addresses.map {
+            normalizedDnsAddress(it) ?: throw ConfigException("Enter numeric IPv4 or IPv6 DNS server addresses.")
+        }.distinct()
     }
 }
+
+internal fun readDnsAddresses(array: JSONArray?): List<String> = array?.toList().orEmpty()
+    .mapNotNull { (it as? String)?.let(::normalizedDnsAddress) }.distinct()
 
 internal fun tunnelDns(chosen: List<String>, profileDns: List<String>, fullTunnel: Boolean): List<String> =
     com.whitegame.app.connection.TunnelDns.servers(chosen, profileDns, fullTunnel)

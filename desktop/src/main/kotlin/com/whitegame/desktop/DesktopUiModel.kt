@@ -142,6 +142,7 @@ internal data class DesktopState(
     val competitive: Boolean = false,
     val log: List<LogEntry> = emptyList(),
     val pingTarget: String = "Cloudflare",
+    val pingProbe: String? = null,
     val pingStats: PingStats? = null,
     val relays: Map<String, DesktopRelay> = emptyMap(),
     val activePath: String? = null,
@@ -153,6 +154,8 @@ internal data class DesktopState(
     val lanProxy: Boolean = false,
     val lanProxyInfo: ShareInfo? = null,
     val preferredDns: String? = null,
+    val windowsDns: List<String> = emptyList(),
+    val systemDnsSession: Boolean = false,
     val optimizer: DesktopMeasurement? = null,
     val suggestedDns: DesktopMeasurement? = null,
     val resolvers: List<DesktopDnsResolver> = emptyList(),
@@ -169,4 +172,10 @@ internal data class DesktopState(
     val networkService: String? = null,
     /** Where the connected tunnel comes out: the public IP and country Cloudflare sees. */
     val exit: com.whitegame.app.network.PublicIp.Exit? = null
-)
+) {
+    val effectiveDns: List<String>
+        get() = if (DesktopPlatform.linux) dnsAddressList(preferredDns).orEmpty() else windowsDns
+
+    val appliedDns: String?
+        get() = dnsAddressList(preferredDns)?.takeIf { dnsSelectionMatches(it, effectiveDns) }?.firstOrNull()
+}

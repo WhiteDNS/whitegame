@@ -86,7 +86,8 @@ internal fun StatusPage(page: PageContext) {
     Card {
         CardHeader("Live", if (state.phase != DesktopPhase.CONNECTED) "No events yet. Connect to populate this." else
             listOfNotNull(
-                tr(state.pingTarget),
+                state.pingProbe ?: tr(state.pingTarget),
+                state.pingProbe?.let { tr(if (samples.isEmpty()) "Waiting for route check" else if (samples.last() == null) "No response" else "Responded") },
                 state.pingStats?.let { tr("±%s ms · %s%% loss", it.jitterMs, it.lossPct) },
                 state.activePath?.let { tr(if (it == RelayPath.RELAY) "via relay" else "direct path") }
             ).joinToString(" · "))
@@ -105,7 +106,7 @@ internal fun StatusPage(page: PageContext) {
                 DesktopField("Downloaded", "0 B"),
                 DesktopField("Uploaded", "0 B"),
                 DesktopField("Endpoint", active?.endpoint?.ifBlank { null } ?: "—"),
-                DesktopField("DNS override", state.preferredDns ?: "System")
+                DesktopField("DNS override", state.effectiveDns.joinToString(", ").ifEmpty { "System DNS" })
             )
         })
     }
@@ -126,7 +127,7 @@ internal fun StatusPage(page: PageContext) {
                     UiText(dns.name, UiType.bodyStrong, translate = false)
                     UiText("${dns.endpoint} · ${metric(dns.latencyMs, "ms")}", UiType.mono, ui.mutedForeground, translate = false, monospace = true)
                 }
-                UiButton("Use DNS", { page.dispatch(DesktopAction.ApplyDns(dns.endpoint)) }, enabled = page.idle && state.preferredDns != dns.endpoint, size = ButtonSize.Small)
+                UiButton("Use DNS", { page.dispatch(DesktopAction.ApplyDns(dns.endpoint)) }, enabled = page.idle && state.appliedDns != normalizedDnsAddress(dns.endpoint), size = ButtonSize.Small)
             }
         }
     }
@@ -298,7 +299,7 @@ private fun asText(result: DesktopMeasurement): String = buildList {
 internal fun DnsPage(page: PageContext) {
     val state = page.state
     val drafts = page.drafts
-    val appliedIp = dnsAddressList(state.preferredDns)?.firstOrNull()
+    val appliedIp = state.appliedDns
     val reports = state.dns.associateBy { normalizedDnsAddress(it.endpoint) ?: it.id }
     val catalogIps = state.resolvers.map(DesktopDnsResolver::addressKey).toSet()
     val historical = state.dns.mapNotNull(DesktopMeasurement::savedDnsResolver)
@@ -320,19 +321,25 @@ internal fun DnsPage(page: PageContext) {
             it.notes.contains(keyword, ignoreCase = true) || (ip != null && it.addressKey == ip))
     }
     val entry = entries.firstOrNull { it.id == selectedId } ?: entries.firstOrNull()
-    val chosen = dnsAddressList(state.preferredDns).orEmpty()
-    val summary = state.resolvers.firstOrNull { chosen.size == 1 && it.addressKey == appliedIp }?.address ?: state.preferredDns ?: "System DNS"
+    val skipped = if (state.phase.isLive) dnsAddressList(state.preferredDns).orEmpty().filterNot(::reachableThroughTunnel) else emptyList()
+    val summary = state.effectiveDns.joinToString(", ").ifEmpty {
+        if (state.phase.isLive || state.systemDnsSession) "DNS could not be confirmed" else "System DNS"
+    }
     val responded = reports.values.count { it.latencyMs != null }
 
     PageHeader("DNS", "Measure IPv4 and IPv6 resolver response times")
     Card {
         CardHeader("DNS override", "Applies to this PC, or to the tunnel while one is connected")
-        KeyValues(listOf(DesktopField("DNS override", summary)))
+        KeyValues(buildList {
+            add(DesktopField(if (state.phase.isLive) "Tunnel DNS" else "DNS override", summary))
+            if (skipped.isNotEmpty()) add(DesktopField("Local DNS unavailable through the tunnel", skipped.joinToString(", ")))
+        })
         UiField(manualDns, { manualDns = it; drafts.manualDns = it }, label = "Primary and secondary DNS",
             placeholder = "1.1.1.1, 8.8.8.8", enabled = page.idle)
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             UiButton("Apply DNS", { page.dispatch(DesktopAction.ApplyDns(manualDns)) }, kind = ButtonKind.Primary, enabled = page.idle)
-            UiButton("Restore system DNS", { page.dispatch(DesktopAction.ApplyDns(null)) }, enabled = page.idle && state.preferredDns != null)
+            UiButton(if (state.phase.isLive) "Restore tunnel DNS" else "Restore system DNS",
+                { page.dispatch(DesktopAction.ApplyDns(null)) }, enabled = page.idle && (state.preferredDns != null || state.systemDnsSession))
         }
     }
     Card {
