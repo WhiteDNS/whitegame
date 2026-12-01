@@ -77,6 +77,18 @@ class RelayTests(unittest.TestCase):
             for client in clients:
                 client.close()
 
+    def test_one_host_cannot_take_every_client_slot(self):
+        limited = relay.Relay(udp(), (socket.AF_INET, self.target.getsockname()),
+                              max_clients=8, max_per_host=2, clock=lambda: self.now[0])
+        try:
+            self.assertIsNotNone(limited._open(("192.0.2.1", 1000)))
+            self.assertIsNotNone(limited._open(("192.0.2.1", 1001)))
+            self.assertIsNone(limited._open(("192.0.2.1", 1002)))
+            # Other players still get in.
+            self.assertIsNotNone(limited._open(("192.0.2.2", 1000)))
+        finally:
+            limited.close()
+
     def test_address_parsing(self):
         self.assertEqual(relay.split_address("vpn.example.com:51820"), ("vpn.example.com", 51820))
         self.assertEqual(relay.split_address("[2001:db8::1]:443"), ("2001:db8::1", 443))

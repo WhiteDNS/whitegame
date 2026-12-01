@@ -51,11 +51,14 @@ class Session:
 
 class Relay:
     def __init__(self, listen: socket.socket, target: tuple[int, tuple], idle_seconds: float = 180.0,
-                 max_clients: int = 1024, clock: Callable[[], float] = time.monotonic):
+                 max_clients: int = 1024, clock: Callable[[], float] = time.monotonic,
+                 max_per_host: int = 16):
         self.listen = listen
         self.target_family, self.target = target
         self.idle_seconds = idle_seconds
         self.max_clients = max_clients
+        # One address sending from many ports must not take every slot from other players.
+        self.max_per_host = max_per_host
         self.clock = clock
         self.sessions: dict[tuple, Session] = {}
         self.selector = selectors.DefaultSelector()
@@ -123,6 +126,9 @@ class Relay:
         if len(self.sessions) >= self.max_clients:
             LOG.warning("client limit %s reached; dropping %s", self.max_clients, client)
             return None
+        if sum(1 for known in self.sessions if known[0] == client[0]) >= self.max_per_host:
+            LOG.warning("per-host limit %s reached for %s", self.max_per_host, client[0])
+            return None
         upstream = socket.socket(self.target_family, socket.SOCK_DGRAM)
         upstream.setblocking(False)
         # connect() makes the kernel discard datagrams from anyone but the target.
@@ -155,12 +161,13 @@ def main(argv: list[str] | None = None) -> None:
     parser.add_argument("--target", required=True, help="the real tunnel endpoint, e.g. vpn.example.com:51820")
     parser.add_argument("--idle", type=float, default=180.0, help="seconds before a silent client is forgotten")
     parser.add_argument("--max-clients", type=int, default=1024)
+    parser.add_argument("--max-per-host", type=int, default=16, help="sessions one client address may hold")
     args = parser.parse_args(argv)
     logging.basicConfig(level=logging.INFO, format="%(levelname)s %(message)s")
 
     # The target is resolved once; restart the relay if its address changes.
     target = resolve(args.target)
-    relay = Relay(open_listener(args.listen), target, args.idle, args.max_clients)
+    relay = Relay(open_listener(args.listen), target, args.idle, args.max_clients, max_per_host=args.max_per_host)
     LOG.info("relaying %s -> %s", args.listen, target[1])
     try:
         relay.serve()
