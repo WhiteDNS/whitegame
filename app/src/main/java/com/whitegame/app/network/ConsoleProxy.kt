@@ -27,7 +27,7 @@ class ConsoleProxy(
     private val port: Int = DEFAULT_PORT,
     private val maxClients: Int = 64,
     private val allowed: (InetAddress) -> Boolean = ::isLocalClient,
-    private val connect: (String, Int) -> Socket = { host, p -> Socket().apply { connect(InetSocketAddress(host, p), 10_000) } }
+    private val connect: (String, Int) -> Socket = ::connectOutside
 ) : AutoCloseable {
     private var server: ServerSocket? = null
     private var pool: ExecutorService? = null
@@ -87,7 +87,7 @@ class ConsoleProxy(
             if (method.equals("CONNECT", ignoreCase = true)) {
                 val (host, port) = hostPort(target, 443) ?: return reply(client, "400 Bad Request")
                 if (port == 25) return reply(client, "403 Forbidden")
-                upstream = runCatching { connect(host, port) }.getOrNull() ?: return reply(client, "502 Bad Gateway")
+                upstream = open(host, port) ?: return reply(client, refusal(host, port))
                 sockets += upstream
                 client.getOutputStream().apply { write("HTTP/1.1 200 Connection established$CRLF$CRLF".toByteArray()); flush() }
             } else {
@@ -95,7 +95,7 @@ class ConsoleProxy(
                 if (uri?.scheme?.lowercase() != "http" || uri.host.isNullOrBlank()) return reply(client, "400 Bad Request")
                 val port = if (uri.port > 0) uri.port else 80
                 if (port == 25) return reply(client, "403 Forbidden")
-                upstream = runCatching { connect(uri.host, port) }.getOrNull() ?: return reply(client, "502 Bad Gateway")
+                upstream = open(uri.host, port) ?: return reply(client, refusal(uri.host, port))
                 sockets += upstream
                 val path = (uri.rawPath?.ifEmpty { "/" } ?: "/") + (uri.rawQuery?.let { "?$it" } ?: "")
                 // One request per connection: keep-alive could carry the next request to another host.
@@ -117,6 +117,11 @@ class ConsoleProxy(
             counter.decrementAndGet()
         }
     }
+
+    private fun open(host: String, port: Int): Socket? = runCatching { connect(host, port) }.getOrNull()
+
+    private fun refusal(host: String, port: Int): String =
+        if (runCatching { InetAddress.getAllByName(host).all(::isThisDevice) }.getOrDefault(false)) "403 Forbidden" else "502 Bad Gateway"
 
     /** Copies both directions until either side closes. */
     private fun pipe(upstream: Socket, client: Socket) {
@@ -184,6 +189,20 @@ class ConsoleProxy(
             if (host.isBlank() || number !in 1..65535) return null
             return host to number
         }
+
+        /**
+         * Opens [host]:[port] for a LAN client, never to this device itself: loopback, wildcard,
+         * link-local or one of its own addresses would hand the LAN services that listen only locally.
+         */
+        fun connectOutside(host: String, port: Int): Socket {
+            val target = InetAddress.getAllByName(host).firstOrNull { !isThisDevice(it) }
+                ?: throw SecurityException("The proxy does not reach this device's own services")
+            return Socket().apply { connect(InetSocketAddress(target, port), 10_000) }
+        }
+
+        internal fun isThisDevice(address: InetAddress): Boolean =
+            address.isLoopbackAddress || address.isAnyLocalAddress || address.isLinkLocalAddress ||
+                runCatching { java.net.NetworkInterface.getByInetAddress(address) != null }.getOrDefault(true)
 
         fun isLocalClient(address: InetAddress): Boolean =
             address.isLoopbackAddress || address.isSiteLocalAddress || address.isLinkLocalAddress ||

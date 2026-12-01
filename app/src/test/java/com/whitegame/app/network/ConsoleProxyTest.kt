@@ -3,6 +3,7 @@ package com.whitegame.app.network
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
@@ -91,5 +92,14 @@ class ConsoleProxyTest {
         assertFalse(ConsoleProxy.isLocalClient(ip("2001:db8::1")))
         assertEquals("example.com" to 443, ConsoleProxy.hostPort("example.com", 443))
         assertEquals("2001:db8::1" to 8443, ConsoleProxy.hostPort("[2001:db8::1]:8443", 443))
+    }
+
+    @Test
+    fun lanClientsCannotReachThisDevicesOwnServices() {
+        for (local in listOf("127.0.0.1", "::1", "0.0.0.0", "169.254.169.254")) {
+            assertTrue(local, ConsoleProxy.isThisDevice(InetAddress.getByName(local)))
+            assertThrows(SecurityException::class.java) { ConsoleProxy.connectOutside(local, 80) }
+        }
+        assertFalse(ConsoleProxy.isThisDevice(InetAddress.getByName("192.0.2.10")))
     }
 }

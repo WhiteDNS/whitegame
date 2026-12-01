@@ -50,7 +50,7 @@ object SubscriptionSource {
     internal const val BODY_LIMIT = 8 * 1024 * 1024
     private const val ERROR_LIMIT = 4 * 1024
 
-    private fun readCapped(stream: java.io.InputStream, limit: Int, truncate: Boolean): String = stream.use { input ->
+    internal fun readCapped(stream: java.io.InputStream, limit: Int, truncate: Boolean): String = stream.use { input ->
         val out = java.io.ByteArrayOutputStream()
         val buffer = ByteArray(16 * 1024)
         while (out.size() <= limit) {

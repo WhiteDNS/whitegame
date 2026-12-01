@@ -11,4 +11,13 @@ class PublicIpTest {
         assertEquals("2001:db8::7", PublicIp.parse("ip=2001:db8::7"))
         assertNull(PublicIp.parse("h=1.1.1.1\nip=\n"))
     }
+
+    @Test
+    fun readsTheExitCountry() {
+        assertEquals("TH", PublicIp.country("ip=104.28.214.151\nloc=TH\nwarp=on\n"))
+        assertEquals("DE", PublicIp.country("loc=de"))
+        assertNull(PublicIp.country("loc=XX"))
+        assertNull(PublicIp.country("loc=T1"))
+        assertNull(PublicIp.country("ip=203.0.113.7\n"))
+    }
 }

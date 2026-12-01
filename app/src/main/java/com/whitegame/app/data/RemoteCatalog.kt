@@ -88,7 +88,8 @@ class RemoteCatalog @Inject constructor(
             if (code !in 200..299) {
                 return UpdateResult(false, tr("HTTP %s from server", code))
             }
-            val body = conn.inputStream.bufferedReader().use { it.readText() }
+            // Capped like subscriptions: an endless or huge reply must not exhaust app memory.
+            val body = SubscriptionSource.readCapped(conn.inputStream, SubscriptionSource.BODY_LIMIT, truncate = false)
             conn.disconnect()
             val (count, version) = validate(kind, body)
             if (count <= 0) {

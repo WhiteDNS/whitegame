@@ -28,6 +28,7 @@ import java.net.InetAddress
 import java.net.InetSocketAddress
 import javax.inject.Inject
 import com.whitegame.app.i18n.tr
+import com.whitegame.app.log.EventLog
 
 /**
  * Runs a real WireGuard / AmneziaWG tunnel through the bundled amneziawg-go engine.
@@ -266,8 +267,13 @@ class WhiteGameVpnService : VpnService() {
                 builder.addAddress(ip, prefix)
             }
 
-            val dnsServers = dnsOverride?.split(",")?.map { it.trim() }?.filter { it.isNotEmpty() }
-                ?.takeIf { it.isNotEmpty() } ?: config.iface.dnsServers
+            // The chosen DNS was picked outside the tunnel: LAN-only resolvers are dropped and the
+            // profile's own DNS stays as the fallback, as on desktop.
+            val chosenDns = dnsOverride?.split(",")?.map { it.trim() }?.filter { it.isNotEmpty() }.orEmpty()
+            val dnsServers = TunnelDns.servers(chosenDns, config.iface.dnsServers, config.isFullTunnel)
+            chosenDns.filterNot(TunnelDns::reachable).takeIf { it.isNotEmpty() }?.let {
+                EventLog.warn(tr("%s cannot be reached through the tunnel, so the tunnel's own DNS is used", it.joinToString(", ")))
+            }
             for (dns in dnsServers) runCatching { builder.addDnsServer(dns) }
             for (domain in config.iface.dnsSearchDomains) runCatching { builder.addSearchDomain(domain) }
 
