@@ -81,6 +81,7 @@ class XrayVpnService : VpnService() {
             return fail(tr("Xray core unavailable on this device: %s", tr(t.message ?: t.javaClass.simpleName)))
         }
 
+        val appliedDns = arrayListOf<String>()
         val pfd = try {
             Builder().apply {
                 setSession(name)
@@ -89,7 +90,9 @@ class XrayVpnService : VpnService() {
                 addRoute("0.0.0.0", 0)
                 addAddress("fdfe:dcba:9876::1", 126)
                 addRoute("::", 0)
-                (dns.ifEmpty { listOf("1.1.1.1", "8.8.8.8") }).forEach { runCatching { addDnsServer(it) } }
+                for (server in dns.ifEmpty { listOf("1.1.1.1", "8.8.8.8") }) {
+                    if (runCatching { addDnsServer(server) }.isSuccess) appliedDns += server
+                }
                 // The core's own sockets must leave outside the tunnel. Excluding the app does
                 // that for every one of them without protecting sockets one by one.
                 addDisallowedApplication(packageName)
@@ -109,7 +112,10 @@ class XrayVpnService : VpnService() {
         controller = core
         tun = pfd
         Log.i(TAG, "up: $name")
-        emit(XrayBridge.EVENT_CONNECTED) { putExtra(XrayBridge.EXTRA_ID, id) }
+        emit(XrayBridge.EVENT_CONNECTED) {
+            putExtra(XrayBridge.EXTRA_ID, id)
+            putStringArrayListExtra(XrayBridge.EXTRA_DNS_SERVERS, appliedDns)
+        }
         updateNotification(name, "Checking the path…")
         startMonitoring()
     }

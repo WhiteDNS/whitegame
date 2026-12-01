@@ -31,7 +31,8 @@ import java.util.concurrent.atomic.AtomicBoolean
 class DnsForwarder(
     private val service: VpnService,
     private val tun: ParcelFileDescriptor,
-    private val upstream: List<String>
+    upstream: List<String>,
+    private val onReply: (String?) -> Unit
 ) {
     private val running = AtomicBoolean(true)
     private val pool = Executors.newFixedThreadPool(6)
@@ -65,6 +66,16 @@ class DnsForwarder(
 
     /** Servers in the order queries try them; one that times out moves to the back at once. */
     @Volatile private var order: List<String> = upstream
+    private var lastReply: String? = null
+    private var observedReply = false
+
+    @Synchronized
+    private fun report(server: String?) {
+        if (!running.get() || (observedReply && lastReply == server)) return
+        observedReply = true
+        lastReply = server
+        onReply(server)
+    }
 
     @Synchronized
     private fun demote(server: String) {
@@ -107,12 +118,14 @@ class DnsForwarder(
                     val packet = DnsPacket.buildUdp4(virtualDns, 53, query.srcIp, query.srcPort, answer)
                     synchronized(output) { output.write(packet) }
                 }
+                report(server)
                 return
             } catch (_: Exception) {
                 // Instant replacement: later queries skip straight to the next server.
                 if (running.get()) demote(server)
             }
         }
+        report(null)
     }
 
     fun stop() {

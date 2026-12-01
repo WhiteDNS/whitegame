@@ -49,6 +49,7 @@ object XrayBridge {
     const val EXTRA_TX = "tx"
     const val EXTRA_HANDSHAKE = "handshake"
     const val EXTRA_LATENCY = "latency"
+    const val EXTRA_DNS_SERVERS = "dns_servers"
 
     /** The bundled core targets Android 7.0+. */
     val isSupported: Boolean get() = Build.VERSION.SDK_INT >= 24
@@ -86,7 +87,8 @@ object XrayBridge {
                 isRunning = true
                 lastError = ""
                 lastRx = 0; lastTx = 0; lastAt = 0
-                TunnelBus.emit(TunnelBus.Event.Connected(intent.getStringExtra(EXTRA_ID).orEmpty(), "", xray = true))
+                TunnelBus.emit(TunnelBus.Event.Connected(intent.getStringExtra(EXTRA_ID).orEmpty(), "", xray = true,
+                    dnsServers = intent.getStringArrayListExtra(EXTRA_DNS_SERVERS).orEmpty()))
             }
             EVENT_DISCONNECTED -> {
                 // Stops the app asked for are already reflected; only report outside ones

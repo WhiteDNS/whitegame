@@ -88,8 +88,8 @@ class WhiteGameVpnService : VpnService() {
             ACTION_DNS_START -> {
                 val dns = intent.getStringExtra(EXTRA_DNS).orEmpty()
                 val fallbacks = intent.getStringExtra(EXTRA_DNS_FALLBACKS).orEmpty()
-                startForeground(NOTIF_ID, buildNotification("DNS " + dns, tr("Applied to every app")))
-                scope.launch { bringUpDns(dns, fallbacks) }
+                startForeground(NOTIF_ID, buildNotification("DNS " + dns, tr("Waiting for a DNS reply")))
+                bringUpDns(dns, fallbacks)
                 return START_NOT_STICKY
             }
 
@@ -110,7 +110,7 @@ class WhiteGameVpnService : VpnService() {
     }
 
     /** DNS-only VPN: see [DnsForwarder]. A running tunnel already applies the DNS itself. */
-    private suspend fun bringUpDns(dns: String, fallbacks: String) {
+    private fun bringUpDns(dns: String, fallbacks: String) {
         if (handle != -1) return
         // The chosen DNS first, then the fastest ones from the last test as instant replacements.
         val servers = (dns.split(",") + fallbacks.split(",")).map { it.trim() }.filter { it.isNotEmpty() }.distinct()
@@ -134,10 +134,23 @@ class WhiteGameVpnService : VpnService() {
         } catch (e: Exception) {
             null
         } ?: return stopDns("Could not start DNS mode — allow the VPN request and try again")
-        dnsForwarder = withContext(Dispatchers.IO) { DnsForwarder(this@WhiteGameVpnService, tun, servers).also { it.start() } }
-        systemDns = dns
-        TunnelBus.emit(TunnelBus.Event.SystemDns(dns))
-        updateNotification("DNS " + servers.first(), tr("Applied to every app · closes with the app"))
+        lateinit var forwarder: DnsForwarder
+        forwarder = DnsForwarder(this, tun, servers) { server ->
+            scope.launch {
+                if (dnsForwarder !== forwarder) return@launch
+                val message = if (server == null) tr("No DNS server answered the last request.") else ""
+                publishDns(TunnelBus.Event.SystemDns(dns, error = message, responding = server))
+                updateNotification("DNS " + (server ?: servers.first()), message.ifEmpty { tr("DNS replied") })
+            }
+        }
+        dnsForwarder = forwarder
+        publishDns(TunnelBus.Event.SystemDns(dns))
+        forwarder.start()
+    }
+
+    private fun publishDns(status: TunnelBus.Event.SystemDns) {
+        dnsStatus = status
+        TunnelBus.emit(status)
     }
 
     /** Ends DNS-only mode; [error] non-null reports why it could not stay up. */
@@ -146,8 +159,7 @@ class WhiteGameVpnService : VpnService() {
         dnsForwarder = null
         f?.stop()
         if (f != null || error != null) {
-            systemDns = null
-            TunnelBus.emit(TunnelBus.Event.SystemDns(null, error.orEmpty()))
+            publishDns(TunnelBus.Event.SystemDns(null, error.orEmpty()))
         }
         if (error != null && handle == -1) {
             ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE)
@@ -245,6 +257,7 @@ class WhiteGameVpnService : VpnService() {
         }
 
         val builder = Builder()
+        val appliedDns = mutableListOf<String>()
         builder.setSession(tunnel.name)
 
         try {
@@ -274,7 +287,7 @@ class WhiteGameVpnService : VpnService() {
             chosenDns.filterNot(TunnelDns::reachable).takeIf { it.isNotEmpty() }?.let {
                 EventLog.warn(tr("%s cannot be reached through the tunnel, so the tunnel's own DNS is used", it.joinToString(", ")))
             }
-            for (dns in dnsServers) runCatching { builder.addDnsServer(dns) }
+            for (dns in dnsServers) if (runCatching { builder.addDnsServer(dns) }.isSuccess) appliedDns += dns
             for (domain in config.iface.dnsSearchDomains) runCatching { builder.addSearchDomain(domain) }
 
             var sawDefaultRoute = false
@@ -340,7 +353,7 @@ class WhiteGameVpnService : VpnService() {
         activeKind = config.kind
         lastError = ""
         Log.i(TAG, "up: " + tunnel.name + " (" + config.kind.label + ") engine=" + GoBackend.versionOrError())
-        TunnelBus.emit(TunnelBus.Event.Connected(tunnel.id, tunnel.name))
+        TunnelBus.emit(TunnelBus.Event.Connected(tunnel.id, tunnel.name, dnsServers = appliedDns.toList()))
         updateNotification(tunnel.name, "Connected")
         startStatsJob(tunnel.name)
     }
@@ -547,8 +560,7 @@ class WhiteGameVpnService : VpnService() {
             private set
         @Volatile var activeKind: TunnelKind? = null
             private set
-        /** The DNS applied system-wide by DNS-only mode, null when that mode is off. */
-        @Volatile var systemDns: String? = null
+        @Volatile var dnsStatus = TunnelBus.Event.SystemDns(null)
             private set
 
         fun dnsStartIntent(ctx: Context, dns: String, fallbacks: String = ""): Intent =

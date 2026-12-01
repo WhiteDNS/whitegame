@@ -126,8 +126,9 @@ class ConnectionViewModel @Inject constructor(
         private set
     var dnsMessage by mutableStateOf("")
         private set
-    /** The DNS DNS-only mode is applying to every app right now; null when off. */
-    var systemDns by mutableStateOf<String?>(null)
+    var systemDns by mutableStateOf(tunnel.systemDns.value)
+        private set
+    var tunnelDnsServers by mutableStateOf<List<String>>(emptyList())
         private set
 
     val engineVersion: String get() = tunnel.engineVersion
@@ -136,6 +137,9 @@ class ConnectionViewModel @Inject constructor(
     val isConnected: Boolean get() = state == TunnelState.CONNECTED
     val isBusy: Boolean get() = state.isBusy
     val selected: SavedTunnel? get() = tunnels.firstOrNull { it.id == selectedId }
+
+    fun isDnsInUse(ip: String): Boolean = systemDns.responding == ip ||
+        (isConnected && preferredDns == ip && ip in tunnelDnsServers)
 
     /** Xray tunnels run on their own core, so a missing WireGuard engine does not block them. */
     val canConnectSelected: Boolean
@@ -161,17 +165,19 @@ class ConnectionViewModel @Inject constructor(
         viewModelScope.launch { tunnel.pingStats.collectLatest { pingStats = it } }
         viewModelScope.launch { tunnel.activePath.collectLatest { activePath = it } }
         viewModelScope.launch { tunnel.preferredDns.collectLatest { preferredDns = it } }
+        viewModelScope.launch { tunnel.tunnelDnsServers.collectLatest { tunnelDnsServers = it } }
         viewModelScope.launch {
             tunnel.systemDns.collectLatest {
-                val wasActive = systemDns != null
+                val wasActive = systemDns.dns != null
                 systemDns = it
-                if (it == null && wasActive) {
-                    dnsMessage = if (state.isLive) "Using the tunnel's own DNS" else "Back to Android's default DNS"
-                } else refreshDnsMessage()
+                dnsMessage = when {
+                    it.error.isNotBlank() -> it.error
+                    it.responding != null -> tr("Last DNS reply from %s", it.responding)
+                    it.dns != null -> "Waiting for a DNS reply"
+                    wasActive && !state.isLive -> "Back to Android's default DNS"
+                    else -> dnsMessage
+                }
             }
-        }
-        viewModelScope.launch {
-            tunnel.dnsProblem.collectLatest { if (it.isNotBlank()) dnsMessage = it }
         }
         subUrl = subscription.url
     }
@@ -606,11 +612,11 @@ class ConnectionViewModel @Inject constructor(
             return
         }
         if (ip.isNullOrBlank()) {
-            dnsMessage = if (state.isLive) "Using the tunnel's own DNS" else "Back to Android's default DNS"
+            dnsMessage = if (state.isLive) "" else "Back to Android's default DNS"
             return
         }
         if (state.isLive) {
-            dnsMessage = tr("DNS set to %s · reapplying to the live tunnel", ip.trim())
+            dnsMessage = ""
             return
         }
         val consent = tunnel.prepareVpnIntent()
@@ -628,12 +634,7 @@ class ConnectionViewModel @Inject constructor(
     }
 
     fun toggleDns(ip: String, launcher: ActivityResultLauncher<Intent>?) =
-        usePreferredDns(if (preferredDns == ip) null else ip, launcher)
-
-    private fun refreshDnsMessage() {
-        val active = systemDns ?: return
-        dnsMessage = tr("DNS %s is active for every app · it switches back to Android's DNS when you close the app", active)
-    }
+        usePreferredDns(if (isDnsInUse(ip)) null else ip, launcher)
 
     fun onAppClosed() = tunnel.onAppClosed()
 }

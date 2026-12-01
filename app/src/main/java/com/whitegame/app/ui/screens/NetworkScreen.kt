@@ -167,7 +167,7 @@ private fun DnsSection(
                         if (i > 0) Hairline()
                         BestDnsRow(
                             item = d,
-                            active = connectionVm.systemDns == d.ip || (connectionVm.isConnected && connectionVm.preferredDns == d.ip),
+                            active = connectionVm.isDnsInUse(d.ip),
                             onUse = { connectionVm.toggleDns(d.ip, launcher) }
                         )
                     }
@@ -185,7 +185,7 @@ private fun DnsSection(
             itemsIndexed(rows, key = { _, d -> d.ip }) { _, d ->
                 DnsCard(
                     d = d,
-                    active = connectionVm.systemDns == d.ip || (connectionVm.isConnected && connectionVm.preferredDns == d.ip),
+                    active = connectionVm.isDnsInUse(d.ip),
                     onUse = { connectionVm.toggleDns(d.ip, launcher) }
                 )
             }
@@ -221,8 +221,14 @@ private fun BestDnsRow(item: DnsItem, active: Boolean, onUse: () -> Unit) {
 @Composable
 private fun DnsOverridePanel(vm: ConnectionViewModel, launcher: androidx.activity.result.ActivityResultLauncher<android.content.Intent>) {
     var custom by remember { mutableStateOf("") }
+    val unconfigured = if (vm.isConnected) vm.preferredDns.orEmpty().split(',').map(String::trim)
+        .filter { it.isNotEmpty() && it !in vm.tunnelDnsServers } else emptyList()
     RowGroup {
-        DataRow("DNS active", vm.systemDns ?: if (vm.isConnected) (vm.preferredDns ?: "Tunnel DNS") else "Android default")
+        if (vm.isConnected) {
+            DataRow("Tunnel DNS", vm.tunnelDnsServers.joinToString(", ").ifEmpty { "Android default" })
+        } else {
+            DataRow("DNS status", vm.systemDns.label)
+        }
         Hairline()
         Column(Modifier.padding(Space.lg)) {
             Field(
@@ -254,9 +260,11 @@ private fun DnsOverridePanel(vm: ConnectionViewModel, launcher: androidx.activit
                     height = 44.dp
                 )
             }
-            if (vm.dnsMessage.isNotBlank()) {
+            val message = if (unconfigured.isNotEmpty()) tr("DNS addresses skipped by the tunnel: %s", unconfigured.joinToString(", "))
+                else vm.dnsMessage
+            if (message.isNotBlank()) {
                 Spacer(Modifier.height(Space.sm))
-                Notice(vm.dnsMessage)
+                Notice(message)
             }
         }
         Hairline()

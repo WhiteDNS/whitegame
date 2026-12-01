@@ -24,9 +24,12 @@ Type one or two addresses into **Primary and secondary DNS**, for example
 `178.22.122.100, 185.51.200.2`, then press **Apply**. The second address is used
 when the first does not answer.
 
-- While a tunnel is connected, the DNS applies inside the tunnel.
+- While a tunnel is connected, the DNS applies inside the tunnel. The DNS page
+  shows the servers configured on the tunnel.
 - With no tunnel, Android routes only DNS through a local VPN; desktop changes
   the system resolver. **Android default** / **Restore system DNS** undoes it.
+- Android shows which resolver answered the last request. Windows confirms the
+  addresses it reads back from the active network adapters.
 
 ## Services that need your IP registered
 

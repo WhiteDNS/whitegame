@@ -465,7 +465,7 @@ private fun SessionRows(vm: ConnectionViewModel) {
         Hairline()
         DataRow("Routing", if (vm.activeTunnel?.isFullTunnel == true) "All traffic" else "Split by AllowedIPs")
         Hairline()
-        DataRow("DNS override", vm.preferredDns ?: "Tunnel's own")
+        DataRow("Tunnel DNS", vm.tunnelDnsServers.joinToString(", ").ifEmpty { "Android default" })
     }
 }
 

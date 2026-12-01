@@ -36,12 +36,22 @@ object TunnelBus {
     /** [xray] says which backend sent it, so a late event from the one being replaced is ignored. */
     sealed class Event {
         abstract val xray: Boolean
-        data class Connected(val tunnelId: String, val name: String, override val xray: Boolean = false) : Event()
+        data class Connected(val tunnelId: String, val name: String, override val xray: Boolean = false,
+                             val dnsServers: List<String> = emptyList()) : Event()
         data class Disconnected(val reason: String, val stopRequested: Boolean = false, override val xray: Boolean = false) : Event()
         data class Failed(val message: String, override val xray: Boolean = false) : Event()
         data class Stats(val stats: TunnelStats, override val xray: Boolean = false) : Event()
-        /** The DNS-only VPN came up ([dns] set) or went away (null), with an optional problem. */
-        data class SystemDns(val dns: String?, val error: String = "", override val xray: Boolean = false) : Event()
+        /** DNS-only VPN selection and the resolver that answered the most recent request. */
+        data class SystemDns(val dns: String?, val error: String = "", val responding: String? = null) : Event() {
+            override val xray: Boolean get() = false
+
+            val label: String get() = when {
+                dns == null -> "Android default"
+                responding != null -> responding
+                error.isNotEmpty() -> "No DNS reply"
+                else -> "Waiting for a DNS reply"
+            }
+        }
     }
 
     private val _events = MutableSharedFlow<Event>(extraBufferCapacity = 64)

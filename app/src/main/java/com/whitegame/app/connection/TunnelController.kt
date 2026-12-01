@@ -99,15 +99,13 @@ class TunnelController @Inject constructor(
      * The DNS the user applied this session. It lives only as long as the app: closing the app
      * hands DNS back to Android, so it is deliberately not persisted.
      */
-    private val _preferredDns = MutableStateFlow<String?>(WhiteGameVpnService.systemDns)
+    private val _preferredDns = MutableStateFlow(WhiteGameVpnService.dnsStatus.dns)
     val preferredDns: StateFlow<String?> = _preferredDns.asStateFlow()
 
-    /** Non-null while DNS-only mode is applying [preferredDns] to every app. */
-    private val _systemDns = MutableStateFlow(WhiteGameVpnService.systemDns)
-    val systemDns: StateFlow<String?> = _systemDns.asStateFlow()
-
-    private val _dnsProblem = MutableStateFlow("")
-    val dnsProblem: StateFlow<String> = _dnsProblem.asStateFlow()
+    private val _systemDns = MutableStateFlow(WhiteGameVpnService.dnsStatus)
+    val systemDns: StateFlow<TunnelBus.Event.SystemDns> = _systemDns.asStateFlow()
+    private val _tunnelDnsServers = MutableStateFlow<List<String>>(emptyList())
+    val tunnelDnsServers: StateFlow<List<String>> = _tunnelDnsServers.asStateFlow()
 
     private val prefs = context.getSharedPreferences("wg_tunnel_prefs", Context.MODE_PRIVATE)
     private var lastTunnelId: String? = null
@@ -148,8 +146,7 @@ class TunnelController @Inject constructor(
         scope.launch {
             TunnelBus.events.collect { ev ->
                 if (ev is TunnelBus.Event.SystemDns) {
-                    _systemDns.value = ev.dns
-                    _dnsProblem.value = ev.error
+                    _systemDns.value = ev
                     return@collect
                 }
                 if (ev.xray != usingXray) return@collect
@@ -161,6 +158,7 @@ class TunnelController @Inject constructor(
                         _status.value = if (usingXray) "Reaching the server…" else "Handshaking…"
                         _error.value = ""
                         _activeTunnel.value = store.find(ev.tunnelId)
+                        _tunnelDnsServers.value = ev.dnsServers
                         _connectedSince.value = System.currentTimeMillis()
                     }
 
@@ -175,6 +173,7 @@ class TunnelController @Inject constructor(
                         _state.value = TunnelState.DISCONNECTED
                         _status.value = ev.reason
                         _activeTunnel.value = null
+                        _tunnelDnsServers.value = emptyList()
                         _connectedSince.value = null
                         _stats.value = TunnelStats()
                         resumeSystemDnsSoon()
@@ -184,6 +183,7 @@ class TunnelController @Inject constructor(
                         watchdog?.cancel()
                         stopPingLoop()
                         _activeTunnel.value = null
+                        _tunnelDnsServers.value = emptyList()
                         _connectedSince.value = null
                         _stats.value = TunnelStats()
                         fail(ev.message)
@@ -508,10 +508,10 @@ class TunnelController @Inject constructor(
             val bad = value.split(",").map { it.trim() }.firstOrNull { !isIpLiteral(it) }
             if (bad != null) return tr("\"%s\" is not an IP address", bad)
         }
-        _dnsProblem.value = ""
+        _systemDns.value = _systemDns.value.copy(error = "")
         if (value == _preferredDns.value) return null
         _preferredDns.value = value
-        EventLog.info(if (value == null) tr("Back to Android's default DNS") else tr("DNS set to %s", value))
+        EventLog.info(if (value == null) tr("Back to Android's default DNS") else tr("DNS selected · %s", value))
         val id = _activeTunnel.value?.id ?: lastTunnelId
         if (id != null && _state.value.isLive) {
             _status.value = "Applying DNS…"
@@ -535,14 +535,17 @@ class TunnelController @Inject constructor(
             val intent = WhiteGameVpnService.dnsStartIntent(context, dns, dnsFallbacks(dns))
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) context.startForegroundService(intent)
             else context.startService(intent)
-        }.onFailure { _dnsProblem.value = tr("Cannot start DNS mode: %s", tr(it.message ?: it.javaClass.simpleName)) }
+        }.onFailure {
+            _systemDns.value = _systemDns.value.copy(error = tr("Cannot start DNS mode: %s", tr(it.message ?: it.javaClass.simpleName)))
+        }
     }
 
     fun stopSystemDns() {
         dnsJob?.cancel()
-        if (_systemDns.value == null && WhiteGameVpnService.systemDns == null) return
-        runCatching { context.startService(WhiteGameVpnService.dnsStopIntent(context)) }
-        _systemDns.value = null
+        if (_systemDns.value.dns == null && WhiteGameVpnService.dnsStatus.dns == null) return
+        runCatching { context.startService(WhiteGameVpnService.dnsStopIntent(context)) }.onFailure {
+            _systemDns.value = _systemDns.value.copy(error = tr("Could not restore Android's default DNS."))
+        }
     }
 
     /** After a tunnel goes down, the DNS the user chose keeps applying system-wide. */
@@ -594,7 +597,7 @@ class TunnelController @Inject constructor(
         dnsJob?.cancel()
         // Only one VPN runs at a time: hand over explicitly instead of letting Android revoke.
         if (tunnel.isXray) {
-            if (WhiteGameVpnService.isRunning || _systemDns.value != null) {
+            if (WhiteGameVpnService.isRunning || _systemDns.value.dns != null) {
                 runCatching { context.startService(WhiteGameVpnService.disconnectIntent(context)) }
                 stopSystemDns()
             }
@@ -615,6 +618,7 @@ class TunnelController @Inject constructor(
         resetTrafficWindow()
         lastTunnelId = tunnelId
         _state.value = TunnelState.CONNECTING
+        _tunnelDnsServers.value = emptyList()
         _status.value = tr("Starting %s…", tunnel.name)
         _error.value = ""
 
