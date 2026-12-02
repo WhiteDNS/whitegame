@@ -493,6 +493,7 @@ internal class DesktopController(
 
     private suspend fun connectOnce(profile: DesktopProfile, path: String?, preferredDns: String?) {
         val previousId = state.activeId
+        exitLookup?.cancel()
         update { copy(phase = DesktopPhase.CONNECTING, activeId = profile.id, connectionMessage = "Waiting for the system…") }
         try {
             // Only the resolvers the user picked: the fastest ones from a DNS test were measured outside
@@ -578,10 +579,9 @@ internal class DesktopController(
             }
         }
         val overdue = handshakeOverdueSeconds(status)
-        if (nextPhase == DesktopPhase.CONNECTED && state.exit == null && exitLookup?.isActive != true) lookUpExit(liveId)
         update {
             copy(
-                exit = exit.takeIf { nextPhase == DesktopPhase.CONNECTED },
+                exit = exit.takeIf { probe != null && nextPhase == DesktopPhase.CONNECTED && liveId == this.activeId },
                 activeId = liveId.takeIf { nextPhase.isLive },
                 selectedId = if (liveId != activeId && liveId != null) liveId else selectedId,
                 phase = nextPhase,
@@ -593,7 +593,11 @@ internal class DesktopController(
                     tr("The server has not answered for %s s. It or its port may be blocked; try another tunnel or endpoint.", it)
                 } ?: status.detail,
                 connectionSince = (connectionSince ?: System.currentTimeMillis().takeIf { liveId != activeId }).takeIf { nextPhase.isLive },
-                latencyHistory = if (sample && status.connected) (latencyHistory + ping).takeLast(40) else latencyHistory,
+                latencyHistory = when {
+                    nextPhase != DesktopPhase.CONNECTED -> emptyList()
+                    sample -> (latencyHistory + ping).takeLast(40)
+                    else -> latencyHistory
+                },
                 session = listOf(
                     DesktopField("Handshake", status.lastHandshakeSeconds?.let { tr("%s s ago", it) } ?: "—"),
                     DesktopField("Downloaded", status.rxBytes?.let(::formatBytes) ?: "—"),
@@ -601,15 +605,17 @@ internal class DesktopController(
                 )
             )
         }
+        if (!state.showsObservedIp) exitLookup?.cancel()
+        else if (state.exit == null && exitLookup?.isActive != true) lookUpExit(liveId)
     }
 
     private var exitLookup: Job? = null
 
-    /** Asks Cloudflare, through the tunnel, which IP and country the internet now sees. */
+    /** Asks Cloudflare which IP and country it sees on the system's current route. */
     private fun lookUpExit(activeId: String?) {
         exitLookup = scope.launch {
             val exit = withContext(Dispatchers.IO) { runCatching { PublicIp.exit() }.getOrNull() } ?: return@launch
-            if (state.activeId == activeId && state.phase == DesktopPhase.CONNECTED) update { copy(exit = exit) }
+            if (state.activeId == activeId && state.showsObservedIp) update { copy(exit = exit) }
         }
     }
 

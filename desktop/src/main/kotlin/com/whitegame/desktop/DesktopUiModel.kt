@@ -173,11 +173,26 @@ internal data class DesktopState(
     val engines: List<DesktopField> = emptyList(),
     /** Windows only: whether the WhiteGame network service is installed and running. */
     val networkService: String? = null,
-    /** Where the connected tunnel comes out: the public IP and country Cloudflare sees. */
+    /** The public IP and country Cloudflare saw for WhiteGame's request. */
     val exit: com.whitegame.app.network.PublicIp.Exit? = null,
     /** Whether this network answers DNS queries itself, so no DNS setting can take effect; null until checked. */
     val dnsInterception: com.whitegame.app.network.DnsInterception.Result? = null
 ) {
+    val routeCheck: String?
+        get() = pingProbe?.let {
+            when {
+                latencyHistory.isEmpty() -> "Waiting for route check"
+                latencyHistory.last() == null -> "No response"
+                else -> "Responded"
+            }
+        }
+
+    val connectionLabel: String
+        get() = if (phase == DesktopPhase.CONNECTED && routeCheck != "Responded") "Tunnel running" else phase.label
+
+    val showsObservedIp: Boolean
+        get() = phase == DesktopPhase.CONNECTED && profiles.any { it.id == activeId && it.fullTunnel }
+
     val effectiveDns: List<String>
         get() = if (DesktopPlatform.linux) dnsAddressList(preferredDns).orEmpty() else windowsDns
 

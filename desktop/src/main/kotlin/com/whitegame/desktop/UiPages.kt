@@ -70,7 +70,7 @@ internal fun StatusPage(page: PageContext) {
     PageHeader("Status", "What the tunnel is doing right now.")
     BoxWithConstraints(Modifier.fillMaxWidth()) {
         val tiles: List<@Composable RowScope.() -> Unit> = listOf(
-            { StatTile("State", state.phase.label, Modifier.weight(1f), phaseColor(state.phase)) },
+            { StatTile("State", state.connectionLabel, Modifier.weight(1f), phaseColor(state.phase)) },
             { StatTile("Tunnel", active?.name ?: "—", Modifier.weight(1f), data = true) },
             { StatTile("Latency", if (state.phase == DesktopPhase.CONNECTED) metric(samples.lastOrNull(), "ms") else "—", Modifier.weight(1f), data = true) },
             { StatTile("Uptime", if (state.connectionSince == null) "—" else uptime(state.connectionSince, now), Modifier.weight(1f), data = true) },
@@ -87,7 +87,7 @@ internal fun StatusPage(page: PageContext) {
         CardHeader("Live", if (state.phase != DesktopPhase.CONNECTED) "No events yet. Connect to populate this." else
             listOfNotNull(
                 state.pingProbe ?: tr(state.pingTarget),
-                state.pingProbe?.let { tr(if (samples.isEmpty()) "Waiting for route check" else if (samples.last() == null) "No response" else "Responded") },
+                state.routeCheck?.let { tr(it) },
                 state.pingStats?.let { tr("±%s ms · %s%% loss", it.jitterMs, it.lossPct) },
                 state.activePath?.let { tr(if (it == RelayPath.RELAY) "via relay" else "direct path") }
             ).joinToString(" · "))

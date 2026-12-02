@@ -346,7 +346,7 @@ private fun StatusBar(state: DesktopState) {
         UiText(DesktopPlatform.name, UiType.caption, ui.mutedForeground, translate = false)
         Spacer(Modifier.weight(1f))
         Box(Modifier.size(7.dp).clip(CircleShape).background(phaseColor(state.phase)))
-        UiText(state.phase.label, UiType.caption, ui.mutedForeground)
+        UiText(state.connectionLabel, UiType.caption, ui.mutedForeground)
     }
 }
 
@@ -448,7 +448,7 @@ private fun ConnectPanel(state: DesktopState, shell: ShellState, width: Dp) {
         Spacer(Modifier.weight(1f))
         ConnectOrb(state.phase, enabled, if (short) 168.dp else 232.dp) { shell.toggleConnection(state) }
         UiText(when (state.phase) {
-            DesktopPhase.CONNECTED -> "Connected"
+            DesktopPhase.CONNECTED -> state.connectionLabel
             DesktopPhase.CONNECTING -> "Connecting…"
             DesktopPhase.RECONNECTING -> "Reconnecting"
             DesktopPhase.DISCONNECTING -> "Disconnecting…"
@@ -460,8 +460,9 @@ private fun ConnectPanel(state: DesktopState, shell: ShellState, width: Dp) {
                 UiText(measurementValue(state.latencyHistory.lastOrNull(), "").trim().ifEmpty { "—" }, UiType.readout, translate = false)
                 UiText("ms", UiType.body, colors.mutedForeground, Modifier.padding(bottom = 6.dp), translate = false)
             }
-            UiText(state.pingProbe ?: tr(state.pingTarget), UiType.caption, colors.mutedForeground, translate = false)
-            state.exit?.let { ExitLine(it) }
+            UiText(listOfNotNull(state.pingProbe, state.routeCheck?.let { tr(it) }).joinToString(" · "),
+                UiType.caption, colors.mutedForeground, translate = false)
+            if (state.showsObservedIp) state.exit?.let { ExitLine(it) }
         } else UiText(state.connectionMessage, UiType.small, colors.mutedForeground, maxLines = 3, align = androidx.compose.ui.text.style.TextAlign.Center)
         Spacer(Modifier.weight(1f))
         if (state.profiles.isEmpty() && !state.recoveryRequired) {
@@ -502,7 +503,7 @@ private fun ConnectPanel(state: DesktopState, shell: ShellState, width: Dp) {
     }
 }
 
-/** Where the tunnel comes out: the exit country's flag and name, and the public IP the internet sees. */
+/** The country and public IP observed by Cloudflare. */
 @Composable
 private fun ExitLine(exit: com.whitegame.app.network.PublicIp.Exit) {
     val code = exit.country?.lowercase()
@@ -515,6 +516,7 @@ private fun ExitLine(exit: com.whitegame.app.network.PublicIp.Exit) {
             .padding(horizontal = 12.dp, vertical = 8.dp),
         horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(3.dp)
     ) {
+        UiText("Public IP seen by Cloudflare", UiType.caption, ui.mutedForeground)
         if (country != null) Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             if (hasFlag) Image(painterResource("flags/$code.png"), null,
                 Modifier.size(22.dp, 16.dp).clip(RoundedCornerShape(3.dp)).border(1.dp, ui.border, RoundedCornerShape(3.dp)))
