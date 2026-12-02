@@ -8,6 +8,8 @@ import android.content.Context
 import android.content.Intent
 import android.net.VpnService
 import android.os.Build
+import android.os.Handler
+import android.os.Looper
 import android.os.ParcelFileDescriptor
 import android.util.Log
 import androidx.core.app.NotificationCompat
@@ -35,20 +37,16 @@ class XrayVpnService : VpnService() {
 
     // One thread for lifecycle, so connect / disconnect / revoke never interleave.
     private val lifecycle = Executors.newSingleThreadExecutor()
+    private val main = Handler(Looper.getMainLooper())
     private val monitor = java.util.concurrent.ScheduledThreadPoolExecutor(2)
     private val monitorTasks = mutableListOf<ScheduledFuture<*>>()
 
     private var controller: CoreController? = null
     private var tun: ParcelFileDescriptor? = null
-    private var tunnelId = ""
-    private var tunnelName = ""
-
-    @Volatile private var rx = 0L
-    @Volatile private var tx = 0L
-    @Volatile private var lastOkSec = 0L
-    @Volatile private var latency = -1L
+    @Volatile private var latestStartId = 0
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        latestStartId = startId
         when (intent?.action) {
             ACTION_CONNECT -> {
                 val id = intent.getStringExtra(EXTRA_ID).orEmpty()
@@ -57,30 +55,24 @@ class XrayVpnService : VpnService() {
                 val dns = intent.getStringArrayListExtra(EXTRA_DNS).orEmpty()
                 val selectedApps = intent.getStringArrayListExtra(EXTRA_SELECTED_APPS)
                 startForeground(NOTIF_ID, notification(name, "Connecting…"))
-                lifecycle.execute { bringUp(id, name, config, dns, selectedApps) }
+                lifecycle.execute { bringUp(startId, id, name, config, dns, selectedApps) }
             }
-            ACTION_DISCONNECT -> lifecycle.execute {
-                bringDown()
-                emit(XrayBridge.EVENT_DISCONNECTED) { putExtra(XrayBridge.EXTRA_USER, intent.getBooleanExtra(EXTRA_USER, true)) }
-                ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE)
-                stopSelf()
-            }
-            else -> stopSelf()
+            ACTION_DISCONNECT -> stop(startId, user = intent.getBooleanExtra(EXTRA_USER, true))
+            else -> stopSelfResult(startId)
         }
         return START_NOT_STICKY
     }
 
-    private fun bringUp(id: String, name: String, config: String, dns: List<String>, selectedApps: List<String>?) {
+    private fun bringUp(startId: Int, id: String, name: String, config: String, dns: List<String>, selectedApps: List<String>?) {
+        if (latestStartId != startId) return
         bringDown()
-        tunnelId = id
-        tunnelName = name
-        rx = 0; tx = 0; lastOkSec = 0; latency = -1
+        if (latestStartId != startId) return
 
         val core = try {
             Libv2ray.initCoreEnv(filesDir.absolutePath, "")
             Libv2ray.newCoreController(Callbacks)
         } catch (t: Throwable) {
-            return fail(tr("Xray core unavailable on this device: %s", tr(t.message ?: t.javaClass.simpleName)))
+            return fail(startId, tr("Xray core unavailable on this device: %s", tr(t.message ?: t.javaClass.simpleName)))
         }
 
         val appliedDns = arrayListOf<String>()
@@ -103,62 +95,76 @@ class XrayVpnService : VpnService() {
                 setConfigureIntent(openApp())
             }.establish()
         } catch (e: Exception) {
-            return fail(tr("VPN establish failed: %s", tr(e.message ?: e.javaClass.simpleName)))
-        } ?: return fail("VPN permission is not granted")
+            return fail(startId, tr("VPN establish failed: %s", tr(e.message ?: e.javaClass.simpleName)))
+        } ?: return fail(startId, "VPN permission is not granted")
 
         try {
             core.startLoop(config, pfd.fd)
         } catch (t: Throwable) {
             runCatching { pfd.close() }
-            return fail(tr("Xray rejected the config: %s", tr(t.message ?: t.javaClass.simpleName)))
+            return fail(startId, tr("Xray rejected the config: %s", tr(t.message ?: t.javaClass.simpleName)))
         }
         controller = core
         tun = pfd
         Log.i(TAG, "up: $name")
-        emit(XrayBridge.EVENT_CONNECTED) {
-            putExtra(XrayBridge.EXTRA_ID, id)
-            putStringArrayListExtra(XrayBridge.EXTRA_DNS_SERVERS, appliedDns)
+        publish(startId) {
+            emit(XrayBridge.EVENT_CONNECTED) {
+                putExtra(XrayBridge.EXTRA_ID, id)
+                putStringArrayListExtra(XrayBridge.EXTRA_DNS_SERVERS, appliedDns)
+            }
+            updateNotification(name, "Checking the path…")
         }
-        updateNotification(name, "Checking the path…")
-        startMonitoring()
+        startMonitoring(startId, core, id, name, appliedDns)
     }
 
     /**
      * Counters every 2s; a real HTTPS round trip through the core every 5s. That round trip is
      * the "handshake" the controller waits for: Xray has no handshake of its own to read.
      */
-    private fun startMonitoring() {
+    private fun startMonitoring(startId: Int, core: CoreController, id: String, name: String, dns: ArrayList<String>) {
+        var rx = 0L
+        var tx = 0L
+        var lastOkSec = 0L
+        var latency = -1L
         monitorTasks += monitor.scheduleWithFixedDelay({
-            val c = controller ?: return@scheduleWithFixedDelay
-            runCatching {
-                c.queryAllOutboundTrafficStats().split(';').forEach { entry ->
+            val counters = runCatching { core.queryAllOutboundTrafficStats() }.getOrDefault("")
+            publish(startId) {
+                counters.split(';').forEach { entry ->
                     val parts = entry.split(',')
                     if (parts.size == 3 && parts[0] == "proxy") {
                         val v = parts[2].trim().toLongOrNull() ?: 0L
                         if (parts[1] == "downlink") rx += v else if (parts[1] == "uplink") tx += v
                     }
                 }
-            }
-            emit(XrayBridge.EVENT_STATS) {
-                putExtra(XrayBridge.EXTRA_RX, rx)
-                putExtra(XrayBridge.EXTRA_TX, tx)
-                putExtra(XrayBridge.EXTRA_HANDSHAKE, lastOkSec)
-                putExtra(XrayBridge.EXTRA_LATENCY, latency)
+                emit(XrayBridge.EVENT_STATS) {
+                    putExtra(XrayBridge.EXTRA_ID, id)
+                    putStringArrayListExtra(XrayBridge.EXTRA_DNS_SERVERS, dns)
+                    putExtra(XrayBridge.EXTRA_RX, rx)
+                    putExtra(XrayBridge.EXTRA_TX, tx)
+                    putExtra(XrayBridge.EXTRA_HANDSHAKE, lastOkSec)
+                    putExtra(XrayBridge.EXTRA_LATENCY, latency)
+                }
             }
         }, 1, 2, TimeUnit.SECONDS)
 
         monitorTasks += monitor.scheduleWithFixedDelay({
-            val c = controller ?: return@scheduleWithFixedDelay
-            try {
-                latency = c.measureDelay(XrayConfig.DELAY_URL)
-                lastOkSec = System.currentTimeMillis() / 1000
-                updateNotification(tunnelName, tr("Connected · %sms", latency))
-            } catch (t: Throwable) {
-                latency = -1
-                emit(XrayBridge.EVENT_PROBLEM) { putExtra(XrayBridge.EXTRA_MESSAGE, tr("No response through the server: %s", tr(t.message ?: "timeout"))) }
-                if (lastOkSec == 0L) updateNotification(tunnelName, "Waiting for the server…")
+            val result = runCatching { core.measureDelay(XrayConfig.DELAY_URL) }
+            publish(startId) {
+                latency = result.getOrDefault(-1L)
+                result.onSuccess {
+                    lastOkSec = System.currentTimeMillis() / 1000
+                    updateNotification(name, tr("Connected · %sms", latency))
+                }.onFailure { error ->
+                    emit(XrayBridge.EVENT_PROBLEM) { putExtra(XrayBridge.EXTRA_MESSAGE, tr("No response through the server: %s", tr(error.message ?: "timeout"))) }
+                    if (lastOkSec == 0L) updateNotification(name, "Waiting for the server…")
+                }
             }
         }, 0, 5, TimeUnit.SECONDS)
+    }
+
+    private fun publish(startId: Int, action: () -> Unit) {
+        // A late health probe must not recreate a removed notification.
+        main.post { if (latestStartId == startId) action() }
     }
 
     private fun bringDown() {
@@ -171,28 +177,39 @@ class XrayVpnService : VpnService() {
         tun = null
     }
 
-    private fun fail(message: String) {
+    private fun fail(startId: Int, message: String) {
         Log.e(TAG, message)
         bringDown()
-        emit(XrayBridge.EVENT_FAILED) { putExtra(XrayBridge.EXTRA_MESSAGE, message) }
-        ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE)
-        stopSelf()
+        finish(startId, XrayBridge.EVENT_FAILED) { putExtra(XrayBridge.EXTRA_MESSAGE, message) }
     }
 
-    override fun onRevoke() {
+    private fun stop(startId: Int, user: Boolean) {
         lifecycle.execute {
             bringDown()
-            // Another VPN (the WireGuard service or the DNS mode included) took over.
-            emit(XrayBridge.EVENT_DISCONNECTED) { putExtra(XrayBridge.EXTRA_USER, false) }
-            ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE)
-            stopSelf()
+            finish(startId, XrayBridge.EVENT_DISCONNECTED) { putExtra(XrayBridge.EXTRA_USER, user) }
         }
     }
 
+    private fun finish(startId: Int, event: String, extras: Intent.() -> Unit) {
+        publish(startId) {
+            if (!stopSelfResult(startId)) return@publish
+            ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE)
+            emit(event, extras)
+        }
+    }
+
+    override fun onRevoke() {
+        val startId = latestStartId
+        main.post { if (startId != 0 && latestStartId == startId) stop(startId, user = false) }
+    }
+
     override fun onDestroy() {
-        lifecycle.execute { bringDown() }
+        latestStartId = 0
+        lifecycle.execute {
+            bringDown()
+            monitor.shutdownNow()
+        }
         lifecycle.shutdown()
-        monitor.shutdownNow()
         super.onDestroy()
     }
 

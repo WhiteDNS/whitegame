@@ -156,6 +156,12 @@ class TunnelController @Inject constructor(
                     _systemDns.value = ev
                     return@collect
                 }
+                if (ev is TunnelBus.Event.Connected && ev.recovered) {
+                    if (userStopped || _state.value.isLive) return@collect
+                    usingXray = true
+                    lastTunnelId = ev.tunnelId
+                    triedIds += ev.tunnelId
+                }
                 if (ev is TunnelBus.Event.Disconnected && ev.stopRequested) {
                     // Disconnect in a notification or Android revoking the VPN: nothing may bring a VPN back on its own.
                     dnsJob?.cancel()
@@ -182,12 +188,7 @@ class TunnelController @Inject constructor(
                         EventLog.info(tr(ev.reason))
                         watchdog?.cancel()
                         stopPingLoop()
-                        _state.value = TunnelState.DISCONNECTED
-                        _status.value = ev.reason
-                        _activeTunnel.value = null
-                        _tunnelDnsServers.value = emptyList()
-                        _connectedSince.value = null
-                        _stats.value = TunnelStats()
+                        disconnected(ev.reason, keepFailure = ev.xray && !ev.stopRequested && _state.value == TunnelState.FAILED)
                         // No VPN starts again on its own after a Disconnect, not even DNS-only mode.
                     }
 
@@ -581,6 +582,7 @@ class TunnelController @Inject constructor(
     fun prepareVpnIntent(): Intent? = VpnService.prepare(context)
 
     fun connect(tunnelId: String) {
+        if (_state.value == TunnelState.DISCONNECTING) return
         restartJob?.cancel()
         reconnectAttempts = 0
         userStopped = false
@@ -614,7 +616,8 @@ class TunnelController @Inject constructor(
                 stopSystemDns()
             }
         } else if (XrayBridge.isRunning || usingXray) {
-            XrayBridge.disconnect(context, user = false)
+            // Establishing the replacement VPN also revokes Xray if the stop request fails.
+            runCatching { XrayBridge.disconnect(context, user = false) }
         }
         usingXray = tunnel.isXray
         // Reconnects and DNS changes reuse the last path; a fresh attempt takes the untried or preferred one.
@@ -672,30 +675,51 @@ class TunnelController @Inject constructor(
     }
 
     private fun stopBackend() {
-        if (usingXray) XrayBridge.disconnect(context, user = true)
+        if (usingXray) runCatching { XrayBridge.disconnect(context, user = false) }
         else runCatching { context.startService(WhiteGameVpnService.disconnectIntent(context)) }
     }
 
     fun disconnect() {
+        val previous = _state.value
+        if (previous == TunnelState.DISCONNECTING) return
         userStopped = true
         restartJob?.cancel()
         watchdog?.cancel()
         stopPingLoop()
+        dnsJob?.cancel()
+        _error.value = ""
         _status.value = "Disconnecting…"
-        stopBackend()
-        _state.value = TunnelState.DISCONNECTED
-        _status.value = "Not connected"
+        if (usingXray) {
+            _state.value = TunnelState.DISCONNECTING
+            val sent = runCatching { XrayBridge.disconnect(context, user = true) }.isSuccess
+            watchdog = scope.launch {
+                if (sent) delay(15_000)
+                if (_state.value == TunnelState.DISCONNECTING) {
+                    _state.value = previous
+                    _status.value = "Could not confirm VPN stopped. Try again."
+                    _error.value = _status.value
+                }
+            }
+        } else {
+            stopBackend()
+            disconnected("Not connected")
+        }
+    }
+
+    private fun disconnected(reason: String, keepFailure: Boolean = false) {
+        if (!keepFailure) {
+            _state.value = TunnelState.DISCONNECTED
+            _status.value = reason
+            _error.value = ""
+        }
         _activeTunnel.value = null
+        _tunnelDnsServers.value = emptyList()
         _connectedSince.value = null
         _stats.value = TunnelStats()
-        dnsJob?.cancel()
     }
 
     fun toggle(tunnelId: String) {
-        if (_state.value == TunnelState.CONNECTED ||
-            _state.value == TunnelState.CONNECTING ||
-            _state.value == TunnelState.RECONNECTING
-        ) disconnect() else connect(tunnelId)
+        if (_state.value.isLive) disconnect() else connect(tunnelId)
     }
 
     private suspend fun reconnect() {

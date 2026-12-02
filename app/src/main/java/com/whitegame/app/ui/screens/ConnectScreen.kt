@@ -135,7 +135,7 @@ fun ConnectScreen(
         StateInstrument(vm, history, now)
         VSpace(Space.md)
 
-        if (vm.tunnels.isEmpty()) {
+        if (vm.tunnels.isEmpty() && !vm.state.isLive) {
             RowGroup {
                 EmptyState(
                     legend = "No tunnels yet",
@@ -152,6 +152,7 @@ fun ConnectScreen(
             }
         } else {
             ConnectControl(vm, vpnLauncher = { vm.toggle(vpnLauncher) })
+            if (connected && vm.errorText.isNotBlank()) Notice(vm.errorText, emphasis = true)
             VSpace(Space.md)
             TunnelSelector(
                 selected = vm.selected,
@@ -260,6 +261,7 @@ private fun StateInstrument(
                     TunnelState.CONNECTED -> "Connected"
                     TunnelState.CONNECTING -> "Connecting"
                     TunnelState.RECONNECTING -> "Reconnecting"
+                    TunnelState.DISCONNECTING -> "Disconnecting…"
                     TunnelState.FAILED -> "Failed"
                     else -> "Not connected"
                 },
@@ -353,13 +355,17 @@ private fun StateDot(state: TunnelState) {
 /** One control that always says exactly what it will do. */
 @Composable
 private fun ConnectControl(vm: ConnectionViewModel, vpnLauncher: () -> Unit) {
-    val live = vm.state.isLive
-    if (live) {
+    val stopping = vm.state == TunnelState.DISCONNECTING
+    if (vm.state.isLive) {
         SecondaryButton(
-            text = if (vm.isConnected) "Disconnect" else "Cancel",
+            text = when {
+                stopping -> "Disconnecting…"
+                vm.isConnected -> "Disconnect"
+                else -> "Cancel"
+            },
             onClick = vpnLauncher,
             icon = Icons.Outlined.PowerSettingsNew,
-            loading = false,
+            loading = stopping,
             modifier = Modifier.fillMaxWidth(),
             height = 56.dp
         )

@@ -7,10 +7,11 @@ enum class TunnelState {
     CONNECTING,
     CONNECTED,
     RECONNECTING,
+    DISCONNECTING,
     FAILED;
 
     val isBusy: Boolean get() = this == CONNECTING || this == RECONNECTING
-    val isLive: Boolean get() = this == CONNECTED || isBusy
+    val isLive: Boolean get() = this == CONNECTED || this == DISCONNECTING || isBusy
 }
 
 data class IspScanResult(

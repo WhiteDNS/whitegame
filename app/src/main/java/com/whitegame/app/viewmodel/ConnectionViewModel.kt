@@ -300,8 +300,8 @@ class ConnectionViewModel @Inject constructor(
     }
 
     fun connectTo(id: String, launcher: ActivityResultLauncher<Intent>?) {
+        if (state == TunnelState.DISCONNECTING) return
         store.select(id)
-        if (state.isLive) tunnel.disconnect()
         connectId(id, launcher)
     }
 

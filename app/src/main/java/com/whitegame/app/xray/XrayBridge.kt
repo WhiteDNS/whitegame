@@ -64,6 +64,8 @@ object XrayBridge {
         private set
 
     private var registered = false
+    private var canRecover = true
+    private var stopPending = false
     private var lastRx = 0L
     private var lastTx = 0L
     private var lastAt = 0L
@@ -84,21 +86,19 @@ object XrayBridge {
     private fun onEvent(intent: Intent) {
         when (intent.getStringExtra(EXTRA_EVENT)) {
             EVENT_CONNECTED -> {
-                isRunning = true
-                lastError = ""
-                lastRx = 0; lastTx = 0; lastAt = 0
-                TunnelBus.emit(TunnelBus.Event.Connected(intent.getStringExtra(EXTRA_ID).orEmpty(), "", xray = true,
-                    dnsServers = intent.getStringArrayListExtra(EXTRA_DNS_SERVERS).orEmpty()))
+                if (!stopPending) reportConnected(intent, recovered = canRecover)
             }
             EVENT_DISCONNECTED -> {
-                // Stops the app asked for are already reflected; only report outside ones
-                // (the notification's Disconnect, another VPN taking over).
-                if (!isRunning) return
+                val user = intent.getBooleanExtra(EXTRA_USER, false)
+                if (!isRunning && !stopPending && !user) return
+                canRecover = false
+                stopPending = false
                 isRunning = false
                 latencyMs = null
-                TunnelBus.emit(TunnelBus.Event.Disconnected("Disconnected", intent.getBooleanExtra(EXTRA_USER, false), xray = true))
+                TunnelBus.emit(TunnelBus.Event.Disconnected("Disconnected", user, xray = true))
             }
             EVENT_FAILED -> {
+                if (stopPending) return
                 isRunning = false
                 latencyMs = null
                 lastError = intent.getStringExtra(EXTRA_MESSAGE).orEmpty()
@@ -106,7 +106,11 @@ object XrayBridge {
             }
             EVENT_PROBLEM -> lastError = intent.getStringExtra(EXTRA_MESSAGE).orEmpty()
             EVENT_STATS -> {
-                if (!isRunning) return
+                if (stopPending) return
+                if (!isRunning) {
+                    if (!canRecover || intent.getStringExtra(EXTRA_ID).isNullOrBlank()) return
+                    reportConnected(intent, recovered = true)
+                }
                 val rx = intent.getLongExtra(EXTRA_RX, 0)
                 val tx = intent.getLongExtra(EXTRA_TX, 0)
                 val now = System.currentTimeMillis()
@@ -126,6 +130,15 @@ object XrayBridge {
         }
     }
 
+    private fun reportConnected(intent: Intent, recovered: Boolean) {
+        canRecover = false
+        isRunning = true
+        lastError = ""
+        lastRx = 0; lastTx = 0; lastAt = 0
+        TunnelBus.emit(TunnelBus.Event.Connected(intent.getStringExtra(EXTRA_ID).orEmpty(), "", xray = true,
+            dnsServers = intent.getStringArrayListExtra(EXTRA_DNS_SERVERS).orEmpty(), recovered = recovered))
+    }
+
     fun connect(
         context: Context, id: String, name: String, parsed: XrayConfig.Parsed, dns: List<String>,
         fragment: Boolean = false, selectedApps: Set<String>? = null
@@ -137,15 +150,22 @@ object XrayBridge {
             return
         }
         lastError = ""
+        canRecover = false
+        stopPending = false
         val intent = XrayVpnService.connectIntent(context, id, name, XrayConfig.tunConfig(parsed, dns, fragment = fragment), dns, selectedApps)
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) context.startForegroundService(intent)
         else context.startService(intent)
     }
 
     fun disconnect(context: Context, user: Boolean) {
-        isRunning = false
-        latencyMs = null
-        runCatching { context.startService(XrayVpnService.disconnectIntent(context, user)) }
+        canRecover = false
+        stopPending = true
+        try {
+            checkNotNull(context.startService(XrayVpnService.disconnectIntent(context, user)))
+        } catch (e: Exception) {
+            stopPending = false
+            throw e
+        }
     }
 
     // ------------------------------------------------------------------ tests

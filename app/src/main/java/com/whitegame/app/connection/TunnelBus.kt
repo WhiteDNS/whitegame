@@ -37,7 +37,7 @@ object TunnelBus {
     sealed class Event {
         abstract val xray: Boolean
         data class Connected(val tunnelId: String, val name: String, override val xray: Boolean = false,
-                             val dnsServers: List<String> = emptyList()) : Event()
+                             val dnsServers: List<String> = emptyList(), val recovered: Boolean = false) : Event()
         data class Disconnected(val reason: String, val stopRequested: Boolean = false, override val xray: Boolean = false) : Event()
         data class Failed(val message: String, override val xray: Boolean = false) : Event()
         data class Stats(val stats: TunnelStats, override val xray: Boolean = false) : Event()

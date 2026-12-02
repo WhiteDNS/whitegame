@@ -98,6 +98,7 @@ internal val PERSIAN_CORE: Map<String, String> = mapOf(
     "The server did not answer — check the link and your connection" to "سرور پاسخ نداد. لینک و اتصال خود را بررسی کنید",
     "No handshake — check the server key, endpoint and your connection" to "هندشیک انجام نشد. کلید سرور، اندپوینت و اتصال خود را بررسی کنید",
     "Disconnecting…" to "در حال قطع اتصال…",
+    "Could not confirm VPN stopped. Try again." to "قطع VPN تأیید نشد. دوباره تلاش کنید.",
     "Reconnect failed after %s tries" to "اتصال دوباره پس از %s تلاش ناموفق بود",
     "Reconnecting (%s/%s)…" to "در حال اتصال دوباره (%s/%s)…",
     "No WireGuard config, wireguard:// link or Xray link found" to "هیچ کانفیگ WireGuard، لینک wireguard:// یا لینک Xray پیدا نشد",
