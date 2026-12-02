@@ -126,7 +126,10 @@ object XrayBridge {
         }
     }
 
-    fun connect(context: Context, id: String, name: String, parsed: XrayConfig.Parsed, dns: List<String>, fragment: Boolean = false) {
+    fun connect(
+        context: Context, id: String, name: String, parsed: XrayConfig.Parsed, dns: List<String>,
+        fragment: Boolean = false, selectedApps: Set<String>? = null
+    ) {
         register(context)
         if (!isSupported) {
             lastError = UNSUPPORTED
@@ -134,7 +137,7 @@ object XrayBridge {
             return
         }
         lastError = ""
-        val intent = XrayVpnService.connectIntent(context, id, name, XrayConfig.tunConfig(parsed, dns, fragment = fragment), dns)
+        val intent = XrayVpnService.connectIntent(context, id, name, XrayConfig.tunConfig(parsed, dns, fragment = fragment), dns, selectedApps)
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) context.startForegroundService(intent)
         else context.startService(intent)
     }

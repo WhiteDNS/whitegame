@@ -218,6 +218,17 @@ internal val PERSIAN_ANDROID_MORE: Map<String, String> = mapOf(
     "Moves to the next fastest saved tunnel the moment the current one times out or stops answering" to
         "به محض تمام شدن مهلت یا قطع پاسخ تونل فعلی، به سریع‌ترین تونل ذخیره‌شده بعدی می‌رود",
     "Competitive mode" to "حالت رقابتی",
+    "Apps using the tunnel" to "برنامه‌های عبوری از تونل",
+    "%s selected" to "%s مورد انتخاب شده",
+    "Profile routing" to "مسیریابی پروفایل",
+    "Use profile routing" to "استفاده از مسیریابی پروفایل",
+    "Only selected apps use the tunnel. Changes apply on the next connection." to "فقط برنامه‌های انتخابی از تونل عبور می‌کنند. تغییرات از اتصال بعدی اعمال می‌شوند.",
+    "Search apps" to "جست‌وجوی برنامه‌ها",
+    "Loading apps…" to "در حال خواندن برنامه‌ها…",
+    "No matching apps" to "برنامه‌ای پیدا نشد",
+    "Choose at least one installed app." to "دست‌کم یک برنامهٔ نصب‌شده انتخاب کنید.",
+    "Some DNS services only answer registered IPs. This check shows the IP Cloudflare sees for WhiteGame's request." to
+        "بعضی سرویس‌های DNS فقط به IPهای ثبت‌شده پاسخ می‌دهند. این آزمون IP درخواست WhiteGame را از دید Cloudflare نشان می‌دهد.",
     "Competitive mode applies on the next connection." to "حالت رقابتی از اتصال بعدی اعمال می‌شود.",
     "Only your games use the tunnel, with faster drop detection and a 15 s keepalive" to
         "فقط بازی‌های شما از تونل استفاده می‌کنند، با تشخیص سریع‌تر قطعی و keepalive هر 15 ثانیه",

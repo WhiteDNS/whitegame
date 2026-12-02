@@ -193,6 +193,8 @@ class ConnectionViewModel @Inject constructor(
     fun updateAutoReconnect(v: Boolean) = tunnel.setAutoReconnect(v)
     fun updateFailover(v: Boolean) = tunnel.setFailover(v)
     fun updateCompetitive(v: Boolean) = tunnel.setCompetitive(v)
+    val selectedApps = tunnel.selectedApps
+    fun updateSelectedApps(apps: Set<String>?) = tunnel.setSelectedApps(apps)
     fun updateTlsFragment(v: Boolean) = tunnel.setTlsFragment(v)
 
     fun trackGame(game: GameInfo) = tunnel.setPingTarget(PingTarget(game.name, game.hosts))

@@ -14,6 +14,7 @@ import androidx.core.app.NotificationCompat
 import androidx.core.app.ServiceCompat
 import com.whitegame.app.MainActivity
 import com.whitegame.app.R
+import com.whitegame.app.connection.selectedVpnPackages
 import libv2ray.CoreCallbackHandler
 import libv2ray.CoreController
 import libv2ray.Libv2ray
@@ -54,8 +55,9 @@ class XrayVpnService : VpnService() {
                 val name = intent.getStringExtra(EXTRA_NAME).orEmpty().ifBlank { "Xray" }
                 val config = intent.getStringExtra(EXTRA_CONFIG).orEmpty()
                 val dns = intent.getStringArrayListExtra(EXTRA_DNS).orEmpty()
+                val selectedApps = intent.getStringArrayListExtra(EXTRA_SELECTED_APPS)
                 startForeground(NOTIF_ID, notification(name, "Connecting…"))
-                lifecycle.execute { bringUp(id, name, config, dns) }
+                lifecycle.execute { bringUp(id, name, config, dns, selectedApps) }
             }
             ACTION_DISCONNECT -> lifecycle.execute {
                 bringDown()
@@ -68,7 +70,7 @@ class XrayVpnService : VpnService() {
         return START_NOT_STICKY
     }
 
-    private fun bringUp(id: String, name: String, config: String, dns: List<String>) {
+    private fun bringUp(id: String, name: String, config: String, dns: List<String>, selectedApps: List<String>?) {
         bringDown()
         tunnelId = id
         tunnelName = name
@@ -95,7 +97,8 @@ class XrayVpnService : VpnService() {
                 }
                 // The core's own sockets must leave outside the tunnel. Excluding the app does
                 // that for every one of them without protecting sockets one by one.
-                addDisallowedApplication(packageName)
+                if (selectedApps == null) addDisallowedApplication(packageName)
+                else selectedVpnPackages(selectedApps, packageName, includeOwn = false).forEach { addAllowedApplication(it) }
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) setMetered(false)
                 setConfigureIntent(openApp())
             }.establish()
@@ -246,14 +249,16 @@ class XrayVpnService : VpnService() {
         const val EXTRA_NAME = "name"
         const val EXTRA_CONFIG = "config"
         const val EXTRA_DNS = "dns"
+        private const val EXTRA_SELECTED_APPS = "selected_apps"
         const val EXTRA_USER = "user"
         private const val CHANNEL_ID = "whitegame_tunnel"
         private const val NOTIF_ID = 43
 
-        fun connectIntent(ctx: Context, id: String, name: String, config: String, dns: List<String>): Intent =
+        fun connectIntent(ctx: Context, id: String, name: String, config: String, dns: List<String>, selectedApps: Set<String>?): Intent =
             Intent(ctx, XrayVpnService::class.java).setAction(ACTION_CONNECT)
                 .putExtra(EXTRA_ID, id).putExtra(EXTRA_NAME, name).putExtra(EXTRA_CONFIG, config)
                 .putStringArrayListExtra(EXTRA_DNS, ArrayList(dns))
+                .apply { selectedApps?.let { putStringArrayListExtra(EXTRA_SELECTED_APPS, ArrayList(it)) } }
 
         fun disconnectIntent(ctx: Context, user: Boolean): Intent =
             Intent(ctx, XrayVpnService::class.java).setAction(ACTION_DISCONNECT).putExtra(EXTRA_USER, user)

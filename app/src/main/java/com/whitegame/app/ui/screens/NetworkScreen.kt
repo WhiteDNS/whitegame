@@ -290,7 +290,7 @@ private fun PublicIpRow(vm: ConnectionViewModel) {
         }
         Spacer(Modifier.height(Space.sm))
         Text(
-            "Some DNS services only answer IPs you register with them. While a tunnel is connected this is the tunnel's exit IP.",
+            "Some DNS services only answer registered IPs. This check shows the IP Cloudflare sees for WhiteGame's request.",
             color = Trace3, style = Type.small
         )
     }

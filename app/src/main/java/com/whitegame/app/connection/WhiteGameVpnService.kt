@@ -73,6 +73,7 @@ class WhiteGameVpnService : VpnService() {
                 val dnsOverride = intent.getStringExtra(EXTRA_DNS)
                 val competitive = intent.getBooleanExtra(EXTRA_COMPETITIVE, false)
                 val endpoint = intent.getStringExtra(EXTRA_ENDPOINT)
+                val selectedApps = intent.getStringArrayListExtra(EXTRA_SELECTED_APPS)
                 val tunnel = store.find(tunnelId)
                 // Must go foreground before anything can fail: the system kills a service that
                 // was started as foreground and does not post its notification in time.
@@ -82,7 +83,7 @@ class WhiteGameVpnService : VpnService() {
                     return START_NOT_STICKY
                 }
                 connectJob?.cancel()
-                connectJob = scope.launch { bringUp(tunnel, killSwitch, dnsOverride, competitive, endpoint) }
+                connectJob = scope.launch { bringUp(tunnel, killSwitch, dnsOverride, competitive, endpoint, selectedApps) }
                 // Not sticky: a redelivered null intent carries no tunnel to bring back up.
                 return START_NOT_STICKY
             }
@@ -183,7 +184,7 @@ class WhiteGameVpnService : VpnService() {
     }
 
     private suspend fun bringUp(
-        tunnel: SavedTunnel, killSwitch: Boolean, dnsOverride: String?, competitive: Boolean, endpoint: String?
+        tunnel: SavedTunnel, killSwitch: Boolean, dnsOverride: String?, competitive: Boolean, endpoint: String?, selectedApps: List<String>?
     ) {
         lastError = ""
         if (!GoBackend.isAvailable) {
@@ -263,8 +264,11 @@ class WhiteGameVpnService : VpnService() {
         builder.setSession(tunnel.name)
 
         try {
-            val games = if (competitive) installedGames() else emptyList()
-            if (games.isNotEmpty()) {
+            val games = if (selectedApps == null && competitive) installedGames() else emptyList()
+            if (selectedApps != null) {
+                // WireGuard protects its own transport sockets, so WhiteGame's probes can still use the VPN.
+                selectedVpnPackages(selectedApps, packageName, includeOwn = true).forEach { builder.addAllowedApplication(it) }
+            } else if (games.isNotEmpty()) {
                 // Competitive mode: only games (and WhiteGame's own probes) use the tunnel, so
                 // background downloads and syncs keep their normal path and leave the tunnel clear.
                 for (pkg in games + packageName) runCatching { builder.addAllowedApplication(pkg) }
@@ -545,6 +549,7 @@ class WhiteGameVpnService : VpnService() {
         private const val EXTRA_DNS_FALLBACKS = "dns_fallbacks"
         private const val EXTRA_COMPETITIVE = "competitive"
         private const val EXTRA_ENDPOINT = "endpoint"
+        private const val EXTRA_SELECTED_APPS = "selected_apps"
         /** Where the Games tab records the game packages it found on this device. */
         const val GAME_PREFS = "games"
         const val GAME_PACKAGES = "detected_packages"
@@ -573,7 +578,8 @@ class WhiteGameVpnService : VpnService() {
             Intent(ctx, WhiteGameVpnService::class.java).setAction(ACTION_DNS_STOP)
 
         fun connectIntent(
-            ctx: Context, tunnelId: String, killSwitch: Boolean, dns: String?, competitive: Boolean = false, endpoint: String? = null
+            ctx: Context, tunnelId: String, killSwitch: Boolean, dns: String?, competitive: Boolean = false,
+            endpoint: String? = null, selectedApps: Set<String>? = null
         ): Intent =
             Intent(ctx, WhiteGameVpnService::class.java).apply {
                 action = ACTION_CONNECT
@@ -582,6 +588,7 @@ class WhiteGameVpnService : VpnService() {
                 putExtra(EXTRA_DNS, dns)
                 putExtra(EXTRA_COMPETITIVE, competitive)
                 putExtra(EXTRA_ENDPOINT, endpoint)
+                selectedApps?.let { putStringArrayListExtra(EXTRA_SELECTED_APPS, ArrayList(it)) }
             }
 
         fun disconnectIntent(ctx: Context): Intent =

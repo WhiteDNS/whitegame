@@ -16,19 +16,27 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.material.icons.Icons
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Checkbox
 import androidx.compose.material3.Icon
+import androidx.compose.material3.TextButton
 import androidx.compose.foundation.layout.size
 import androidx.compose.material.icons.outlined.ContentCopy
 import androidx.compose.material.icons.outlined.DeleteSweep
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
@@ -42,6 +50,7 @@ import com.whitegame.app.log.LogEntry
 import com.whitegame.app.log.LogLevel
 import com.whitegame.app.ui.components.DataRow
 import com.whitegame.app.ui.components.EmptyState
+import com.whitegame.app.ui.components.Field
 import com.whitegame.app.ui.components.Hairline
 import com.whitegame.app.ui.components.Quality
 import com.whitegame.app.ui.components.RowGroup
@@ -59,6 +68,8 @@ import com.whitegame.app.ui.theme.Trace2
 import com.whitegame.app.ui.theme.Trace3
 import com.whitegame.app.ui.theme.Type
 import com.whitegame.app.viewmodel.ConnectionViewModel
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 
 /** Connection behaviour, appearance and the event log; replaces the old Device tab. */
 @Composable
@@ -66,6 +77,12 @@ fun SettingsScreen(vm: ConnectionViewModel = hiltViewModel()) {
     val log by EventLog.entries.collectAsStateWithLifecycle()
     val context = LocalContext.current
     val clipboard = LocalClipboardManager.current
+    val selectedApps by vm.selectedApps.collectAsStateWithLifecycle()
+    var choosingApps by remember { mutableStateOf(false) }
+    if (choosingApps) SelectedAppsDialog(selectedApps, onDismiss = { choosingApps = false }) { apps ->
+        vm.updateSelectedApps(apps)
+        choosingApps = false
+    }
     // Re-read on every resume: the answer comes back from a system screen.
     var unrestricted by remember { mutableStateOf(ignoresBatteryLimits(context)) }
     LifecycleResumeEffect(Unit) {
@@ -86,6 +103,12 @@ fun SettingsScreen(vm: ConnectionViewModel = hiltViewModel()) {
         }
         item {
             RowGroup {
+                DataRow(
+                    "Apps using the tunnel",
+                    selectedApps?.let { tr("%s selected", it.size) } ?: tr("Profile routing"),
+                    onClick = { choosingApps = true }
+                )
+                Hairline()
                 ToggleRow(
                     title = "Switch on timeout",
                     description = "Moves to the next fastest saved tunnel the moment the current one times out or stops answering",
@@ -250,6 +273,63 @@ fun SettingsScreen(vm: ConnectionViewModel = hiltViewModel()) {
             }
         }
     }
+}
+
+@Composable
+private fun SelectedAppsDialog(current: Set<String>?, onDismiss: () -> Unit, onSave: (Set<String>?) -> Unit) {
+    val context = LocalContext.current
+    var installed by remember { mutableStateOf<Map<String, String>?>(null) }
+    var selected by remember { mutableStateOf(current.orEmpty()) }
+    var search by remember { mutableStateOf("") }
+    LaunchedEffect(context) {
+        installed = withContext(Dispatchers.IO) {
+            val packages = context.packageManager
+            val launcher = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
+            packages.queryIntentActivities(launcher, 0).asSequence()
+                .filter { it.activityInfo.packageName != context.packageName }
+                .distinctBy { it.activityInfo.packageName }
+                .associate { it.activityInfo.packageName to it.loadLabel(packages).toString() }
+        }
+    }
+    val apps = installed.orEmpty()
+    val rows = (apps.keys + current.orEmpty()).map { it to (apps[it] ?: it) }
+        .filter { (id, label) -> label.contains(search.trim(), ignoreCase = true) || id.contains(search.trim(), ignoreCase = true) }
+        .sortedWith(compareBy(String.CASE_INSENSITIVE_ORDER) { it.second })
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { androidx.compose.material3.Text(tr("Apps using the tunnel")) },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(Space.sm)) {
+                Text(tr("Only selected apps use the tunnel. Changes apply on the next connection."), color = Trace3, style = Type.small)
+                Field("Search apps", search, { search = it }, placeholder = "Search apps")
+                if (rows.isEmpty()) Text(tr(if (installed == null) "Loading apps…" else "No matching apps"), color = Trace3, style = Type.small)
+                LazyColumn(Modifier.heightIn(max = 290.dp)) {
+                    items(rows, key = { it.first }) { (id, label) ->
+                        val checked = id in selected
+                        Row(
+                            Modifier.fillMaxWidth().toggleable(checked, role = Role.Checkbox) { enabled ->
+                                selected = if (enabled) selected + id else selected - id
+                            }.padding(vertical = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(Space.sm)
+                        ) {
+                            Checkbox(checked, onCheckedChange = null)
+                            Text(label, style = Type.body)
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = { onSave(selected) }, enabled = selected.isNotEmpty() && selected.all(apps::containsKey)) {
+                androidx.compose.material3.Text(tr("Save"))
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) { androidx.compose.material3.Text(tr("Cancel")) }
+            if (current != null) TextButton(onClick = { onSave(null) }) { androidx.compose.material3.Text(tr("Use profile routing")) }
+        }
+    )
 }
 
 private fun ignoresBatteryLimits(context: Context): Boolean =

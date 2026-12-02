@@ -112,6 +112,8 @@ class TunnelController @Inject constructor(
     val tunnelDnsServers: StateFlow<List<String>> = _tunnelDnsServers.asStateFlow()
 
     private val prefs = context.getSharedPreferences("wg_tunnel_prefs", Context.MODE_PRIVATE)
+    private val _selectedApps = MutableStateFlow(prefs.getStringSet("selected_vpn_apps", null)?.toSet())
+    val selectedApps: StateFlow<Set<String>?> = _selectedApps.asStateFlow()
     private var lastTunnelId: String? = null
     /** Tunnels already tried since the user pressed Connect; failover never loops back to them. */
     private val triedIds = mutableSetOf<String>()
@@ -499,6 +501,12 @@ class TunnelController @Inject constructor(
         prefs.edit().putBoolean("competitive", v).apply()
     }
 
+    fun setSelectedApps(apps: Set<String>?) {
+        val selection = apps?.let { selectedVpnPackages(it, context.packageName, includeOwn = false) }
+        prefs.edit().putStringSet("selected_vpn_apps", selection).apply()
+        _selectedApps.value = selection
+    }
+
     /** Fastest resolvers from the last DNS test; DNS-only mode falls back to them on a timeout. */
     fun rememberDnsRanking(fastest: List<String>) {
         prefs.edit().putString("dns_fallbacks", fastest.take(3).joinToString(",")).apply()
@@ -627,13 +635,15 @@ class TunnelController @Inject constructor(
         _error.value = ""
 
         try {
+            val apps = selectedApps.value
             if (tunnel.isXray) {
                 val dns = _preferredDns.value?.split(",")?.map { it.trim() }?.filter { it.isNotEmpty() }.orEmpty()
-                XrayBridge.connect(context, tunnel.id, tunnel.name, tunnel.parseXray(), dns, fragment = _tlsFragment.value)
+                XrayBridge.connect(context, tunnel.id, tunnel.name, tunnel.parseXray(), dns,
+                    fragment = _tlsFragment.value, selectedApps = apps)
             } else {
                 val intent = WhiteGameVpnService.connectIntent(
                     context, tunnelId, _killSwitch.value, _preferredDns.value, _competitive.value,
-                    endpoint = if (path == RelayPath.RELAY) relayOf(tunnelId) else null
+                    endpoint = if (path == RelayPath.RELAY) relayOf(tunnelId) else null, selectedApps = apps
                 )
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) context.startForegroundService(intent)
                 else context.startService(intent)
