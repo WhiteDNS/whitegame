@@ -82,14 +82,15 @@ internal fun desktopProfile(config: String, name: String = "", id: String = UUID
     val title = name.trim().take(80)
     if (XrayConfig.looksLikeXray(input)) {
         val parsed = XrayConfig.parse(input)
-        return DesktopProfile(id, title.ifBlank { parsed.name }, "Xray", parsed.endpoint, input, true)
+        return DesktopProfile(id, title.ifBlank { parsed.name }, "Xray", parsed.endpoint, input, ipv4Default = true, ipv6Default = true)
     }
     val parsed = AwgConfig.parse(input)
     val fromLink = AwgConfig.isShareLink(input)
     return DesktopProfile(
         id, title.ifBlank { (if (fromLink) AwgConfig.shareLinkName(input) else null) ?: parsed.kind.label },
         parsed.kind.label, parsed.primaryEndpoint.orEmpty(), if (fromLink) parsed.toConfText() else input,
-        parsed.isFullTunnel
+        ipv4Default = "0.0.0.0/0" in parsed.allowedIps,
+        ipv6Default = "::/0" in parsed.allowedIps
     )
 }
 

@@ -86,6 +86,8 @@ internal val PERSIAN_DESKTOP: Map<String, String> = mapOf(
     "Windows did not apply all selected DNS addresses." to "ویندوز همهٔ آدرس‌های DNS انتخاب‌شده را اعمال نکرد.",
     "Waiting for route check" to "در انتظار آزمون مسیر",
     "Public IP seen by Cloudflare" to "IP عمومی مشاهده‌شده توسط Cloudflare",
+    "IPv4 default route" to "مسیر پیش‌فرض IPv4",
+    "IPv6 default route" to "مسیر پیش‌فرض IPv6",
     "Tunnel started · %s" to "تونل شروع شد · %s",
     "DNS could not be confirmed" to "DNS تأیید نشد",
     "Tunnel DNS" to "DNS تونل",

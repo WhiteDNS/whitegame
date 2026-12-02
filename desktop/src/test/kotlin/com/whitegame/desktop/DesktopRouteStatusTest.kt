@@ -1,9 +1,12 @@
 package com.whitegame.desktop
 
+import com.whitegame.app.connection.PingTarget
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import java.net.InetAddress
 
 class DesktopRouteStatusTest {
     @Test
@@ -19,11 +22,34 @@ class DesktopRouteStatusTest {
 
     @Test
     fun cloudflareObservationIsHiddenWhenOnlySelectedDestinationsAreRouted() {
-        val profile = DesktopProfile("profile", "Example", "WireGuard", "", "", fullTunnel = true)
+        val profile = DesktopProfile("profile", "Example", "WireGuard", "", "", ipv4Default = true, ipv6Default = false)
         val running = DesktopState(phase = DesktopPhase.CONNECTED, activeId = profile.id, profiles = listOf(profile))
         assertTrue(running.showsObservedIp)
-        assertFalse(running.copy(profiles = listOf(profile.copy(fullTunnel = false))).showsObservedIp)
+        assertFalse(running.copy(profiles = listOf(profile.copy(ipv4Default = false))).showsObservedIp)
         assertFalse(running.copy(phase = DesktopPhase.RECONNECTING).showsObservedIp)
         assertFalse(running.copy(activeId = null).showsObservedIp)
+    }
+
+    @Test
+    fun ipv6OnlyProfileProbesIpv6AndHidesTheIpv4CloudflareObservation() {
+        val profile = desktopProfile("""
+            [Interface]
+            PrivateKey = AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE=
+            Address = fd00::2/128
+
+            [Peer]
+            PublicKey = AgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgI=
+            Endpoint = 192.0.2.1:51820
+            AllowedIPs = ::/0
+        """.trimIndent())
+        val ipv4 = InetAddress.getByName("1.1.1.1")
+        val ipv6 = InetAddress.getByName("2606:4700:4700::1111")
+        assertTrue(profile.fullTunnel)
+        assertEquals("IPv6 default route", profile.routeLabel)
+        assertEquals("2606:4700:4700::1111", profile.probeHost(PingTarget.DEFAULT))
+        assertFalse(profile.routesProbeAddress(ipv4))
+        assertTrue(profile.routesProbeAddress(ipv6))
+        assertFalse(DesktopState(phase = DesktopPhase.CONNECTED, profiles = listOf(profile), activeId = profile.id).showsObservedIp)
+        assertNull(profile.copy(ipv6Default = false).probeHost(PingTarget.DEFAULT))
     }
 }

@@ -208,7 +208,7 @@ private fun ProfileCard(profile: DesktopProfile, page: PageContext) {
             Badge(profile.kind, translate = false)
         }
         UiText(profile.endpoint.ifBlank { tr("No endpoint") }, UiType.mono, ui.mutedForeground, monospace = true, translate = false)
-        UiText(if (profile.fullTunnel) "All traffic" else "Split by AllowedIPs", UiType.caption, ui.mutedForeground)
+        UiText(profile.routeLabel, UiType.caption, ui.mutedForeground)
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             UiButton(if (current) "Selected" else "Select", { page.dispatch(DesktopAction.SelectProfile(profile.id)) },
                 enabled = page.idle && !active && !current, size = ButtonSize.Small, kind = if (current) ButtonKind.Secondary else ButtonKind.Outline)

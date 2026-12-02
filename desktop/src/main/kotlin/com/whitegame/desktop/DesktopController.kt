@@ -39,6 +39,7 @@ import kotlinx.coroutines.withContext
 import java.util.UUID
 import javax.swing.SwingUtilities
 import kotlin.coroutines.CoroutineContext
+import java.net.InetAddress
 import java.nio.file.Files
 
 internal class DesktopController(
@@ -536,18 +537,23 @@ internal class DesktopController(
         val activeId = state.activeId
         val profiles = state.profiles
         val target = pingTarget()
-        val host = target.hosts.first()
         val result = withContext(Dispatchers.IO) {
             runCatching {
                 val status = tunnels.status()
                 val liveId = activeId ?: profiles.firstOrNull { status.connected && it.name == status.name }?.id
-                val fullTunnel = profiles.any { it.id == liveId && it.fullTunnel }
+                val profile = profiles.firstOrNull { it.id == liveId } ?: return@runCatching Triple(status, null, null)
+                val host = profile.probeHost(target)
+                if (!status.connected || host == null) return@runCatching Triple(status, null, null)
                 val method = if (status.engine == "xray") "TLS" else "TCP"
                 // A TCP handshake is one round trip, like a ping. Xray's TUN stack answers TCP handshakes itself,
                 // though, so through Xray only a TLS handshake shows the far end answered.
-                val ping = if (!samplePing || !fullTunnel || !status.connected) null
-                    else (if (method == "TLS") RouteProbe.probe(host).ms else RouteProbe.connectMs(host))?.toDouble()
-                Triple(status, ping, if (fullTunnel && status.connected) "$method · $host:443" else null)
+                val ping = if (samplePing) {
+                    val addresses = runCatching { InetAddress.getAllByName(host).filter(profile::routesProbeAddress) }.getOrDefault(emptyList())
+                    if (method == "TLS") RouteProbe.probe(host, ips = addresses.map { it.hostAddress }).ms
+                    else addresses.firstOrNull()?.let { RouteProbe.connectMs(it.hostAddress) }
+                } else null
+                val authority = if (':' in host) "[$host]" else host
+                Triple(status, ping?.toDouble(), "$method · $authority:443")
             }.getOrNull()
         } ?: return
         if (samplePing && (state.activeId != activeId || applyingNetwork)) return
@@ -564,11 +570,6 @@ internal class DesktopController(
             }
             update { copy(shareStatus = status.share) }
         }
-        syncProxy()
-        if (sample && status.connected) {
-            pingWindow.add(ping?.toLong())
-            update { copy(pingTarget = target.name, pingStats = pingWindow.stats()) }
-        }
         val nextPhase = when (status.phase) {
             "starting" -> DesktopPhase.RECONNECTING
             "failed", "recovery" -> DesktopPhase.FAILED
@@ -578,10 +579,12 @@ internal class DesktopController(
                 else -> DesktopPhase.DISCONNECTED
             }
         }
+        if (nextPhase != DesktopPhase.CONNECTED) pingWindow.clear()
+        else if (sample) pingWindow.add(ping?.toLong())
         val overdue = handshakeOverdueSeconds(status)
         update {
             copy(
-                exit = exit.takeIf { probe != null && nextPhase == DesktopPhase.CONNECTED && liveId == this.activeId },
+                exit = exit.takeIf { nextPhase == DesktopPhase.CONNECTED && liveId == this.activeId && showsObservedIp },
                 activeId = liveId.takeIf { nextPhase.isLive },
                 selectedId = if (liveId != activeId && liveId != null) liveId else selectedId,
                 phase = nextPhase,
@@ -589,6 +592,8 @@ internal class DesktopController(
                 windowsDns = status.dnsServers,
                 systemDnsSession = status.systemDnsSession,
                 pingProbe = probe,
+                pingTarget = target.name,
+                pingStats = pingWindow.stats(),
                 connectionMessage = overdue?.let {
                     tr("The server has not answered for %s s. It or its port may be blocked; try another tunnel or endpoint.", it)
                 } ?: status.detail,
@@ -605,6 +610,7 @@ internal class DesktopController(
                 )
             )
         }
+        syncProxy()
         if (!state.showsObservedIp) exitLookup?.cancel()
         else if (state.exit == null && exitLookup?.isActive != true) lookUpExit(liveId)
     }

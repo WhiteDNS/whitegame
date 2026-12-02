@@ -3,9 +3,13 @@ package com.whitegame.desktop
 import com.whitegame.app.i18n.Language
 import com.whitegame.app.i18n.Tr
 import com.whitegame.app.connection.PingStats
+import com.whitegame.app.connection.PingTarget
 import com.whitegame.app.connection.RelayPath
 import com.whitegame.app.connection.ShareInfo
 import com.whitegame.app.log.LogEntry
+import java.net.Inet4Address
+import java.net.Inet6Address
+import java.net.InetAddress
 import java.text.NumberFormat
 
 internal fun interface DesktopActions {
@@ -87,8 +91,29 @@ internal data class DesktopProfile(
     val kind: String,
     val endpoint: String,
     val config: String,
-    val fullTunnel: Boolean
-)
+    val ipv4Default: Boolean,
+    val ipv6Default: Boolean
+) {
+    val fullTunnel: Boolean get() = ipv4Default || ipv6Default
+    val routeLabel: String get() = when {
+        ipv4Default && ipv6Default -> "All traffic"
+        ipv4Default -> "IPv4 default route"
+        ipv6Default -> "IPv6 default route"
+        else -> "Split by AllowedIPs"
+    }
+
+    fun probeHost(target: PingTarget): String? = when {
+        !fullTunnel -> null
+        target == PingTarget.DEFAULT && !ipv4Default -> "2606:4700:4700::1111"
+        else -> target.hosts.firstOrNull()
+    }
+
+    fun routesProbeAddress(address: InetAddress): Boolean = when (address) {
+        is Inet4Address -> ipv4Default
+        is Inet6Address -> ipv6Default
+        else -> false
+    }
+}
 
 internal data class DesktopMeasurement(
     val id: String,
@@ -191,7 +216,7 @@ internal data class DesktopState(
         get() = if (phase == DesktopPhase.CONNECTED && routeCheck != "Responded") "Tunnel running" else phase.label
 
     val showsObservedIp: Boolean
-        get() = phase == DesktopPhase.CONNECTED && profiles.any { it.id == activeId && it.fullTunnel }
+        get() = phase == DesktopPhase.CONNECTED && profiles.any { it.id == activeId && it.ipv4Default }
 
     val effectiveDns: List<String>
         get() = if (DesktopPlatform.linux) dnsAddressList(preferredDns).orEmpty() else windowsDns
