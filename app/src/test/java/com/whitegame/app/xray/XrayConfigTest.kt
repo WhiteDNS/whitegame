@@ -4,6 +4,8 @@ import org.junit.Assert.*
 import org.junit.Test
 import org.json.JSONArray
 import org.json.JSONObject
+import com.whitegame.app.connection.ConfigException
+import java.net.URLEncoder
 import java.util.Base64
 
 class XrayConfigTest {
@@ -51,6 +53,73 @@ class XrayConfigTest {
         assertEquals("vless", JSONObject(XrayConfig.delayConfig(restored)).getJSONArray("outbounds").getJSONObject(0).getString("protocol"))
     }
 
+    @Test fun vmessUrisSupportOmittedQueriesAndPreserveTheExplicitCipher() {
+        val uri = "vmess://00000000-0000-0000-0000-000000000001@example.com:443"
+        assertEquals("vmess", XrayConfig.parse("$uri#VMess").protocol)
+        val cipher = XrayConfig.parse("$uri?encryption=chacha20-poly1305#VMess").outbound.getJSONObject("settings")
+        assertEquals("chacha20-poly1305", cipher.getString("security"))
+    }
+
+    @Test fun parsedIpv6LinksNeverReplaceAnInvalidExplicitPortWithTheDefault() {
+        val uri = "trojan://fixture@[2001:db8::1]"
+        assertEquals("[2001:db8::1]:443", XrayConfig.parse(uri).endpoint)
+        for (suffix in listOf(":wrong", ":", "extra", ":65536")) {
+            assertThrows(ConfigException::class.java) { XrayConfig.parse(uri + suffix) }
+        }
+    }
+
+    @Test fun unknownSecurityAndRemovedTransportsAreRejectedAtImport() {
+        val cases = listOf(
+            link.replace("security=tls", "security=xtls"),
+            link.replace("type=ws", "type=h2"),
+            XrayConfig.parse(link).outbound.apply {
+                getJSONObject("streamSettings").put("network", "http")
+            }.toString()
+        )
+        for (input in cases) assertThrows(ConfigException::class.java) { XrayConfig.parse(input) }
+    }
+
+    @Test fun picksAProxyAfterTheCoresDirectAndBlockAliases() {
+        val root = JSONObject().put("outbounds", JSONArray()
+            .put(JSONObject().put("protocol", "direct"))
+            .put(JSONObject().put("protocol", "block"))
+            .put(XrayConfig.parse(link).outbound))
+        assertEquals("vless", XrayConfig.parse(root.toString()).protocol)
+    }
+
+    @Test fun usesRemoteHostForImplicitTlsNameAndPreservesEch() {
+        val stream = XrayConfig.parse(link.replace("#Game", "&ech=fixture%2B%2F%3D#Game")).outbound.getJSONObject("streamSettings")
+        assertEquals("edge.example.com", stream.getJSONObject("wsSettings").getString("host"))
+        val tls = stream.getJSONObject("tlsSettings")
+        assertEquals("example.com", tls.getString("serverName"))
+        assertEquals("fixture+/=", tls.getString("echConfigList"))
+    }
+
+    @Test fun xhttpAndKcpKeepTheirTransportParameters() {
+        val base = "vless://00000000-0000-0000-0000-000000000001@example.com:443"
+        val extra = """{"xmux":{"maxConcurrency":12}}"""
+        val xhttp = XrayConfig.parse("$base?type=xhttp&extra=${URLEncoder.encode(extra, "UTF-8")}").outbound
+            .getJSONObject("streamSettings")
+        val retained = xhttp.getJSONObject("xhttpSettings").getJSONObject("extra")
+        assertEquals(12, retained.getJSONObject("xmux").getInt("maxConcurrency"))
+        assertThrows(ConfigException::class.java) { XrayConfig.parse("$base?type=xhttp&extra=%5B%5D") }
+        assertThrows(ConfigException::class.java) { XrayConfig.parse("$base?type=kcp&fm=%5B%5D") }
+
+        val kcp = XrayConfig.parse("$base?type=mkcp&mtu=1350&tti=40&seed=fixture-seed&headerType=wireguard").outbound
+            .getJSONObject("streamSettings")
+        assertEquals(1350, kcp.getJSONObject("kcpSettings").getInt("mtu"))
+        assertEquals(40, kcp.getJSONObject("kcpSettings").getInt("tti"))
+        val legacyMasks = kcp.getJSONObject("finalmask").getJSONArray("udp")
+        assertEquals("mkcp-legacy", legacyMasks.getJSONObject(0).getString("type"))
+        assertEquals("fixture-seed", legacyMasks.getJSONObject(0).getJSONObject("settings").getString("value"))
+        assertEquals("wireguard", legacyMasks.getJSONObject(1).getJSONObject("settings").getString("header"))
+
+        val fm = """{"udp":[{"type":"mkcp-legacy","settings":{"value":"explicit-mask"}}]}"""
+        val custom = XrayConfig.parse("$base?type=kcp&seed=fixture-seed&fm=${URLEncoder.encode(fm, "UTF-8")}").outbound
+            .getJSONObject("streamSettings").getJSONObject("finalmask")
+        assertTrue(custom.similar(JSONObject(fm)))
+    }
+
     @Test fun legacyTlsFlagsLeaveCertificateVerificationEnabled() {
         val vmessJson = """{"add":"example.com","port":443,"id":"00000000-0000-0000-0000-000000000001","tls":"tls","allowInsecure":true}"""
         val vmess = "vmess://" + Base64.getEncoder().encodeToString(vmessJson.toByteArray())
@@ -69,7 +138,7 @@ class XrayConfigTest {
     }
 
     @Test fun tlsShareLinksUseConfiguredCertificateVerification() {
-        val vless = link.replace("#Game", "&allowInsecure=1&pcs=$pin&vcn=cert.example.com%2Cbackup.example.com#Game")
+        val vless = link.replace("#Game", "&sni=edge.example.com&allowInsecure=1&pcs=$pin&vcn=cert.example.com%2Cbackup.example.com#Game")
         val tls = tlsSettings(XrayConfig.parse(vless).outbound)
         assertEquals(pin, tls.getString("pinnedPeerCertSha256"))
         assertEquals("cert.example.com,backup.example.com", tls.getString("verifyPeerCertByName"))

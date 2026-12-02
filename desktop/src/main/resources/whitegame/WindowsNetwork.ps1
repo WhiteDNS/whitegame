@@ -3,6 +3,8 @@ $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'
 $kind = [string]$manifest.kind
 $adapter = [string]$manifest.adapter
+$usesTun = $manifest.usesTun -ne $false
+$proxyPort = [int]$manifest.proxyPort
 if ($kind -notin @('wireguard', 'amnezia', 'xray', 'dns')) { throw 'Invalid Windows network backend.' }
 if ($kind -ne 'dns' -and $adapter -cnotmatch '^WG[0-9a-f]{10}$') { throw 'Invalid tunnel name.' }
 $lease = [guid]::Parse($manifest.lease).ToString()
@@ -161,8 +163,13 @@ function Wait-TunnelAdapter($process = $null) {
             $nextReport = [DateTime]::UtcNow.AddSeconds(2)
         }
         if ($null -ne $process -and $process.HasExited) {
-            throw 'Xray rejected the tunnel. Check the profile, core version, and Windows Wintun files.'
+            throw 'Xray could not start. Check the profile and the connection mode.'
         }
+        if ($proxyPort -and !(Get-NetTCPConnection -LocalAddress '127.0.0.1' -LocalPort $proxyPort -State Listen -OwningProcess $process.Id -ErrorAction SilentlyContinue)) {
+            Start-Sleep -Milliseconds 400
+            continue
+        }
+        if (!$usesTun) { return }
         $network = Get-NetAdapter -Name $adapter -IncludeHidden -ErrorAction SilentlyContinue
         if ($network -and $network.Status -eq 'Up') {
             if ($kind -ne 'xray') {
@@ -176,7 +183,7 @@ function Wait-TunnelAdapter($process = $null) {
         }
         Start-Sleep -Milliseconds 400
     } while ([DateTime]::UtcNow -lt $deadline)
-    throw 'Windows could not bring up the tunnel network adapter.'
+    throw 'Windows could not start the selected connection mode.'
 }
 
 function Read-TunnelCounters {
@@ -207,6 +214,12 @@ function Read-TunnelCounters {
         if ($latest -gt 0) { $counters.handshake = [Math]::Max(0L, [DateTimeOffset]::UtcNow.ToUnixTimeSeconds() - $latest) }
     }
     return $counters
+}
+
+function Test-CloudflareTunnelRoute($interfaceIndex) {
+    $route = Find-NetRoute -RemoteIPAddress '1.1.1.1' -ErrorAction SilentlyContinue |
+        Where-Object DestinationPrefix | Select-Object -Last 1
+    if ($route) { return $route.InterfaceIndex -eq $interfaceIndex }
 }
 
 function Dns-ServerList($value) {
@@ -397,7 +410,7 @@ function Stop-Session {
                 Stop-Xray (Get-Process -Id $worker.ProcessId -ErrorAction SilentlyContinue)
             }
         }
-        Clear-XrayRoutes
+        if ($usesTun) { Clear-XrayRoutes }
     } elseif ($kind -ne 'dns' -and (Test-OwnedService)) {
         Start-Cli $engine ('/uninstalltunnelservice ' + $adapter)
         $deadline = [DateTime]::UtcNow.AddSeconds(10)
@@ -490,13 +503,20 @@ try {
                     Enable-ConsoleSharing
                 }
                 $counters = @{}
-                try { $counters = Read-TunnelCounters } catch { }
-                try {
-                    $network = Get-NetAdapter -Name $adapter -IncludeHidden
-                    $counters['dns'] = @(Dns-ServerList (Get-DnsClientServerAddress -InterfaceIndex $network.ifIndex).ServerAddresses)
-                } catch { }
+                if ($usesTun) {
+                    try { $counters = Read-TunnelCounters } catch { }
+                    $network = $null
+                    try {
+                        $network = Get-NetAdapter -Name $adapter -IncludeHidden
+                        $counters['dns'] = @(Dns-ServerList (Get-DnsClientServerAddress -InterfaceIndex $network.ifIndex).ServerAddresses)
+                    } catch { }
+                    if ($network) {
+                        try { $counters['cloudflareIpv4OnTunnel'] = Test-CloudflareTunnelRoute $network.ifIndex } catch { }
+                    }
+                }
                 if ($shareState) { $counters['share'] = $shareState }
-                $detail = if ($kind -eq 'xray') { 'Xray tunnel running' }
+                $detail = if (!$usesTun) { 'Xray proxy running' }
+                    elseif ($kind -eq 'xray') { 'Xray tunnel running' }
                     elseif ($counters.ContainsKey('handshake')) { 'Tunnel running' }
                     else { 'Tunnel running · waiting for first handshake' }
                 Write-Status 'running' $detail $counters

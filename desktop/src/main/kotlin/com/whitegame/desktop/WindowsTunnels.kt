@@ -8,6 +8,7 @@ import org.json.JSONArray
 import org.json.JSONObject
 import java.net.Inet6Address
 import java.net.InetAddress
+import java.net.ServerSocket
 import java.nio.charset.StandardCharsets
 import java.nio.file.Files
 import java.nio.file.Path
@@ -64,8 +65,19 @@ data class WindowsTunnelStatus(
     /** "wireguard", "amnezia" or "xray" while a Windows tunnel session exists. */
     val engine: String? = null,
     val dnsServers: List<String> = emptyList(),
-    val systemDnsSession: Boolean = false
+    val systemDnsSession: Boolean = false,
+    val mode: WindowsConnectionMode = WindowsConnectionMode.TUN,
+    val proxyPort: Int? = null,
+    val cloudflareIpv4OnTunnel: Boolean? = null,
+    val systemProxyApplied: Boolean? = null
 )
+
+enum class WindowsConnectionMode(val label: String, val usesTun: Boolean, val setsSystemProxy: Boolean) {
+    TUN("TUN", true, false),
+    PROXY("Local proxy", false, false),
+    SYSTEM_PROXY("System proxy", false, true),
+    TUN_AND_PROXY("TUN + system proxy", true, true)
+}
 
 /** Privilege is confined to each explicitly started network session. */
 class WindowsTunnels(directory: Path) : AutoCloseable {
@@ -85,19 +97,29 @@ class WindowsTunnels(directory: Path) : AutoCloseable {
         autoReconnect: Boolean = true,
         preferredDns: List<String> = emptyList(),
         share: String? = null,
-        fragment: Boolean = false
+        fragment: Boolean = false,
+        mode: WindowsConnectionMode = WindowsConnectionMode.TUN
     ) {
         require(share == null || (share.isNotBlank() && share.length <= 256 && share.none(Char::isISOControl))) {
             "Choose a valid adapter for console sharing."
         }
+        require(mode == WindowsConnectionMode.TUN || XrayConfig.looksLikeXray(text)) {
+            tr("Proxy modes require an Xray profile.")
+        }
+        require(mode.usesTun || (!killSwitch && share == null)) {
+            tr("The kill switch and console sharing require TUN.")
+        }
+        val proxyPort = if (mode == WindowsConnectionMode.TUN) null
+            else ServerSocket(0, 1, InetAddress.getByName("127.0.0.1")).use { it.localPort }
         val adapter = "WG" + UUID.randomUUID().toString().replace("-", "").take(10)
         val dnsServers = normalizeDns(preferredDns)
-        val backend = prepare(text, adapter, dnsServers, killSwitch, fragment)
+        val backend = prepare(text, adapter, dnsServers, killSwitch, fragment, mode, proxyPort)
         disconnect()
         val manifest = JSONObject()
             .put("kind", backend.kind).put("name", name).put("adapter", adapter)
             .put("reconnect", autoReconnect)
             .put("share", share)
+            .put("mode", mode.name).put("proxyPort", proxyPort).put("usesTun", mode.usesTun)
         start(tunnel, manifest, backend.executable, backend.payload)
     }
 
@@ -117,6 +139,8 @@ class WindowsTunnels(directory: Path) : AutoCloseable {
                 phase = "recovery", systemDnsSession = systemDnsSession
             )
         }
+        val mode = WindowsConnectionMode.entries.firstOrNull { it.name == manifest.optString("mode") }
+            ?: WindowsConnectionMode.TUN
         val handshake = state?.optLong("handshake", -1)?.takeIf { it >= 0 }
         // A WireGuard service runs before its server ever answers; nothing passes until the first handshake.
         val awaiting = status == "running" && handshake == null && manifest.optString("kind") in setOf("wireguard", "amnezia")
@@ -131,8 +155,11 @@ class WindowsTunnels(directory: Path) : AutoCloseable {
             share = state?.optString("share")?.takeIf(String::isNotEmpty),
             awaitingHandshake = awaiting,
             engine = manifest.optString("kind").takeIf(String::isNotEmpty),
-            dnsServers = if (status == "running") readDnsAddresses(state.optJSONArray("dns")) else currentDns(),
-            systemDnsSession = systemDnsSession
+            dnsServers = if (status == "running" && mode.usesTun) readDnsAddresses(state.optJSONArray("dns")) else currentDns(),
+            systemDnsSession = systemDnsSession,
+            mode = mode,
+            proxyPort = manifest.optInt("proxyPort").takeIf { it in 1..65535 },
+            cloudflareIpv4OnTunnel = state?.opt("cloudflareIpv4OnTunnel") as? Boolean
         )
     }
 
@@ -143,7 +170,8 @@ class WindowsTunnels(directory: Path) : AutoCloseable {
             restoreDns()
             return
         }
-        check(status().phase != "running") { "Disconnect the active tunnel before changing Windows DNS." }
+        val active = status()
+        check(active.phase != "running" || !active.mode.usesTun) { "Disconnect the active tunnel before changing Windows DNS." }
         restoreDns()
         start(dns, JSONObject().put("kind", "dns").put("servers", JSONArray(servers)), null, null)
     }
@@ -173,7 +201,10 @@ class WindowsTunnels(directory: Path) : AutoCloseable {
 
     private data class Backend(val kind: String, val executable: Path, val payload: String)
 
-    private fun prepare(text: String, adapter: String, dnsServers: List<String>, killSwitch: Boolean, fragment: Boolean): Backend {
+    private fun prepare(
+        text: String, adapter: String, dnsServers: List<String>, killSwitch: Boolean, fragment: Boolean,
+        mode: WindowsConnectionMode, proxyPort: Int?
+    ): Backend {
         if (XrayConfig.looksLikeXray(text)) {
             val profile = XrayConfig.parse(text)
             if (profile.protocol.lowercase() in setOf("freedom", "blackhole", "dns", "loopback")) {
@@ -182,7 +213,8 @@ class WindowsTunnels(directory: Path) : AutoCloseable {
             val routes = listOf("0.0.0.0/0", "::/0")
             // Resolved now, before the tunnel owns DNS: Xray cannot look its own server up through itself.
             val resolved = withServerAddress(profile, resolvedEndpoint(profile.endpoint).let { AwgConfig.splitHostPort(it).first })
-            return xrayBackend(resolved, adapter, tunnelDns(dnsServers, emptyList(), fullTunnel = true), routes, killSwitch, wireGuard = false, fragment = fragment)
+            return xrayBackend(resolved, adapter, tunnelDns(dnsServers, emptyList(), fullTunnel = true), routes,
+                killSwitch, wireGuard = false, fragment = fragment, mode = mode, proxyPort = proxyPort)
         }
 
         val config = AwgConfig.parse(text)
@@ -208,13 +240,15 @@ class WindowsTunnels(directory: Path) : AutoCloseable {
 
     private fun xrayBackend(
         profile: XrayConfig.Parsed, adapter: String, dns: List<String>, routes: List<String>,
-        killSwitch: Boolean, wireGuard: Boolean, fragment: Boolean = false
+        killSwitch: Boolean, wireGuard: Boolean, fragment: Boolean = false,
+        mode: WindowsConnectionMode = WindowsConnectionMode.TUN, proxyPort: Int? = null
     ): Backend {
         val executable = WindowsEngines.xray()
-        check(Files.isRegularFile(executable.resolveSibling("wintun.dll"))) {
+        check(!mode.usesTun || Files.isRegularFile(executable.resolveSibling("wintun.dll"))) {
             "Xray device-wide routing requires the Windows Wintun DLL next to xray.exe."
         }
-        return Backend("xray", executable, windowsXrayConfig(profile, adapter, dns, routes, killSwitch, wireGuard, fragment))
+        return Backend("xray", executable,
+            windowsXrayConfig(profile, adapter, dns, routes, killSwitch, wireGuard, fragment, mode, proxyPort))
     }
 
     private fun start(session: Path, manifest: JSONObject, executable: Path?, payload: String?) {
@@ -399,7 +433,8 @@ internal fun windowsWireGuardConfig(config: AwgConfig, killSwitch: Boolean): Awg
 
 internal fun windowsXrayConfig(
     profile: XrayConfig.Parsed, adapter: String, dns: List<String>, routes: List<String>,
-    killSwitch: Boolean, wireGuard: Boolean, fragment: Boolean = false
+    killSwitch: Boolean, wireGuard: Boolean, fragment: Boolean = false,
+    mode: WindowsConnectionMode = WindowsConnectionMode.TUN, proxyPort: Int? = null
 ): String {
     val servers = dns.ifEmpty { listOf("1.1.1.1") }
     val root = JSONObject(XrayConfig.tunConfig(profile, servers, fragment = fragment))
@@ -410,6 +445,15 @@ internal fun windowsXrayConfig(
         .put("autoSystemRoutingTable", JSONArray(routes))
         .put("autoOutboundsInterface", "auto")
         .put("autoSystemWfpBlockLeak", JSONArray(if (killSwitch) listOf("all") else listOf("dns", "misconfigtun")))
+    val inbounds = if (mode.usesTun) root.getJSONArray("inbounds") else JSONArray()
+    if (mode != WindowsConnectionMode.TUN) {
+        require(proxyPort != null && proxyPort in 1..65535)
+        // The bundled Xray SOCKS inbound also accepts HTTP CONNECT on the same port.
+        inbounds.put(JSONObject().put("tag", "local-proxy").put("listen", "127.0.0.1")
+            .put("port", proxyPort).put("protocol", "socks")
+            .put("settings", JSONObject().put("auth", "noauth").put("udp", true)))
+    }
+    root.put("inbounds", inbounds)
     // Xray's own lookups, such as the WARP endpoint's name, would otherwise go into the very tunnel
     // they are needed to open, and the endpoint would never resolve.
     root.getJSONObject("dns").put("tag", "dns-internal")
@@ -429,7 +473,6 @@ internal fun windowsXrayConfig(
 /** Placeholder the Windows supervisor replaces with the adapter that carries the default route. */
 internal const val PHYSICAL_INTERFACE = "@whitegame-physical-interface@"
 
-/** host:port with the host resolved to an address (IPv4 preferred); unchanged if it cannot be resolved. */
 /**
  * Points the outbound at [address] instead of its server name, which stays the TLS name and the
  * transport's Host header so the server still sees the name it expects.
@@ -443,19 +486,37 @@ internal fun withServerAddress(profile: XrayConfig.Parsed, address: String): Xra
     val servers = listOf(settings) + listOf("vnext", "servers").mapNotNull { settings.optJSONArray(it)?.optJSONObject(0) }
     servers.filter { it.optString("address") == host }.forEach { it.put("address", address) }
     val stream = outbound.optJSONObject("streamSettings") ?: JSONObject().also { outbound.put("streamSettings", it) }
-    if (stream.optString("security") == "tls") {
-        val tls = stream.optJSONObject("tlsSettings") ?: JSONObject().also { stream.put("tlsSettings", it) }
-        if (tls.optString("serverName").isBlank()) tls.put("serverName", host)
+    val security = stream.optString("security").lowercase()
+    val serverName = when (security) {
+        "tls" -> stream.optJSONObject("tlsSettings")?.optString("serverName").orEmpty()
+        "reality" -> stream.optJSONObject("realitySettings")?.optString("serverName").orEmpty()
+        else -> ""
     }
-    val hostKey = mapOf("ws" to "wsSettings", "httpupgrade" to "httpupgradeSettings", "xhttp" to "xhttpSettings",
-        "splithttp" to "splithttpSettings")[stream.optString("network", profile.network).lowercase()]
-    if (hostKey != null) {
-        val transport = stream.optJSONObject(hostKey) ?: JSONObject().also { stream.put(hostKey, it) }
-        if (transport.optString("host").isBlank()) transport.put("host", host)
+    if (security == "tls" && serverName.isBlank()) {
+        val tls = stream.optJSONObject("tlsSettings") ?: JSONObject().also { stream.put("tlsSettings", it) }
+        tls.put("serverName", host)
+    }
+    val network = stream.optString("method").ifBlank { stream.optString("network", profile.network) }.lowercase()
+    val hostKey = when (network) {
+        "ws", "websocket" -> "wsSettings"
+        "httpupgrade" -> "httpupgradeSettings"
+        "xhttp", "splithttp" -> if (stream.has("xhttpSettings") || !stream.has("splithttpSettings")) "xhttpSettings" else "splithttpSettings"
+        else -> null
+    }
+    if (hostKey != null && serverName.isBlank()) {
+        val transport = stream.optJSONObject(hostKey)
+        val headers = transport?.optJSONObject("headers")
+        val legacyWsHost = hostKey == "wsSettings" && headers?.keySet()?.any {
+            it.equals("host", ignoreCase = true) && headers.optString(it).isNotBlank()
+        } == true
+        if (transport?.optString("host").isNullOrBlank() && !legacyWsHost) {
+            (transport ?: JSONObject().also { stream.put(hostKey, it) }).put("host", host)
+        }
     }
     return profile.copy(outbound = outbound)
 }
 
+/** Resolves the host before the tunnel owns DNS, preserving the original endpoint on failure. */
 internal fun resolvedEndpoint(endpoint: String): String = runCatching {
     val (host, port) = AwgConfig.splitHostPort(endpoint)
     val addresses = InetAddress.getAllByName(host)

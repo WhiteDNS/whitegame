@@ -15,6 +15,7 @@ import androidx.core.app.ServiceCompat
 import com.whitegame.app.MainActivity
 import com.whitegame.app.R
 import dagger.hilt.android.AndroidEntryPoint
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -201,6 +202,10 @@ class WhiteGameVpnService : VpnService() {
             statsJob?.cancel()
             runCatching { GoBackend.awgTurnOff(old) }
         }
+        isRunning = false
+        activeTunnelId = ""
+        activeTunnelName = ""
+        activeKind = null
         stopReservedRelays()
 
         val config = try {
@@ -238,26 +243,33 @@ class WhiteGameVpnService : VpnService() {
         }
 
         // Off the main thread: the WARP relay connects a UDP socket, which Android forbids there.
-        val uapi = try { withContext(Dispatchers.IO) {
-            val enginePeers = config.peers.map { peer ->
-                if (peer.reserved.isEmpty()) peer else {
-                    val endpoint = peer.endpoint ?: throw ConfigException("Reserved peer is missing Endpoint")
-                    val (host, port) = AwgConfig.splitHostPort(endpoint)
-                    val address = resolved[host] ?: throw ConfigException(tr("Cannot resolve endpoint host %s", host))
-                    val relay = ReservedUdpRelay(InetSocketAddress(address, port), peer.reserved) { protect(it) }
-                    reservedRelays += relay
-                    relay.start()
-                    peer.copy(endpoint = relay.endpoint, reserved = emptyList())
+        val pendingRelays = mutableListOf<ReservedUdpRelay>()
+        val uapi = try {
+            withContext(Dispatchers.IO) {
+                val enginePeers = config.peers.map { peer ->
+                    if (peer.reserved.isEmpty()) peer else {
+                        val endpoint = peer.endpoint ?: throw ConfigException("Reserved peer is missing Endpoint")
+                        val (host, port) = AwgConfig.splitHostPort(endpoint)
+                        val address = resolved[host] ?: throw ConfigException(tr("Cannot resolve endpoint host %s", host))
+                        val relay = ReservedUdpRelay(InetSocketAddress(address, port), peer.reserved) { protect(it) }
+                        pendingRelays += relay
+                        relay.start()
+                        peer.copy(endpoint = relay.endpoint, reserved = emptyList())
+                    }
+                }
+                config.copy(peers = enginePeers).toUapi {
+                    if (it == "127.0.0.1") InetAddress.getByName(it) else resolved[it]
                 }
             }
-            config.copy(peers = enginePeers).toUapi {
-                if (it == "127.0.0.1") InetAddress.getByName(it) else resolved[it]
-            }
-        } } catch (e: Exception) {
+        } catch (e: Exception) {
+            pendingRelays.forEach { it.close() }
+            if (e is CancellationException) throw e
             Log.w(TAG, "tunnel setup failed", e)
             fail(tr("Config error: %s", tr(e.message ?: e.javaClass.simpleName)))
             return
         }
+        // Only the attempt that returned to the service thread can install its relays.
+        reservedRelays += pendingRelays
 
         val builder = Builder()
         val appliedDns = mutableListOf<String>()
@@ -305,11 +317,9 @@ class WhiteGameVpnService : VpnService() {
                 }
             }
 
-            // Kill-switch semantics: with a single default-route peer the tunnel captures
-            // everything, so leaving both families unallowed drops traffic when it is down.
-            // Otherwise, let traffic outside the tunnel's routes keep flowing.
-            val lockdown = killSwitch || (sawDefaultRoute && config.peers.size == 1)
-            if (!lockdown) {
+            // Android blocks unused address families while this VPN exists unless we allow them.
+            val restrictUnusedFamilies = killSwitch || (sawDefaultRoute && config.peers.size == 1)
+            if (!restrictUnusedFamilies) {
                 builder.allowFamily(OsConstants.AF_INET)
                 builder.allowFamily(OsConstants.AF_INET6)
             }
@@ -360,7 +370,7 @@ class WhiteGameVpnService : VpnService() {
         lastError = ""
         Log.i(TAG, "up: " + tunnel.name + " (" + config.kind.label + ") engine=" + GoBackend.versionOrError())
         TunnelBus.emit(TunnelBus.Event.Connected(tunnel.id, tunnel.name, dnsServers = appliedDns.toList()))
-        updateNotification(tunnel.name, "Connected")
+        updateNotification(tunnel.name, "Handshaking…")
         startStatsJob(tunnel.name)
     }
 
@@ -591,12 +601,10 @@ class WhiteGameVpnService : VpnService() {
                 selectedApps?.let { putStringArrayListExtra(EXTRA_SELECTED_APPS, ArrayList(it)) }
             }
 
-        fun disconnectIntent(ctx: Context): Intent =
+        fun disconnectIntent(ctx: Context, user: Boolean = false): Intent =
             Intent(ctx, WhiteGameVpnService::class.java).apply {
                 action = ACTION_DISCONNECT
-                // The controller already records its own stop intent. A delayed event must
-                // not cancel a newer explicit connect request.
-                putExtra(EXTRA_STOP_REQUESTED, false)
+                putExtra(EXTRA_STOP_REQUESTED, user)
             }
 
         fun splitCidr(value: String): Pair<String, Int>? {

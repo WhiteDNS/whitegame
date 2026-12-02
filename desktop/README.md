@@ -24,7 +24,8 @@ settings are saved under `$XDG_DATA_HOME/whitegame`, by default
 
 | Profile | Windows | Linux |
 | --- | --- | --- |
-| Xray, and WARP with Reserved bytes | Bundled Xray and Wintun | Import and test only |
+| Xray | Bundled Xray and Wintun | Local HTTP and SOCKS5 proxy |
+| WARP with Reserved bytes | Bundled Xray and Wintun | Import and test only |
 | Standard WireGuard | [WireGuard for Windows](https://www.wireguard.com/install/) | `wg-quick` from `wireguard-tools` |
 | AmneziaWG | [AmneziaWG Windows client](https://github.com/amnezia-vpn/amneziawg-windows-client/releases) | `awg-quick` and its kernel or userspace engine |
 
@@ -80,8 +81,11 @@ event log. [Console guide](../docs/guides/console-sharing.md)
   available. Systems using `resolvconf` rely on the tunnel tool's own DNS hook.
 - **Use DNS** changes the default-route adapter through `systemd-resolved`.
   **Restore system DNS**, or closing WhiteGame, puts the previous values back.
-- Device-wide Xray, WARP with Reserved bytes, adapter sharing and the kill
-  switch are Windows-only.
+- Xray runs as a local proxy under your user account. Connect an Xray profile and
+  enter the HTTP or SOCKS5 address shown in Connect in the applications you
+  want to route. WireGuard and AmneziaWG provide device-wide or AllowedIPs routing.
+- Console sharing over IPv4 uses `iptables`. The separate kill switch is
+  available on Windows.
 
 ## Build from source
 

@@ -71,30 +71,78 @@ if [[ $operation == tunnel ]]; then
             "$resolved" -- dns "$target" "${dns_servers[@]}" >&2
         fi
     fi
+elif [[ $operation == proxy ]]; then
+    [[ $EUID != 0 && $engine == /* && $target =~ ^[1-9][0-9]{0,4}$ && $target -le 65535 ]] || exit 2
+    socket_status=$1
+    IFS= read -r payload
+    printf '%s' "$payload" | base64 --decode | (
+        cd -- "${engine%/*}"
+        exec "$engine" run -config stdin: -format json
+    ) >&2 &
+    core=$!
+    cleanup() {
+        local result=$?
+        trap - EXIT
+        if kill "$core" 2>/dev/null; then
+            for ((wait_step = 0; wait_step < 20; wait_step++)); do
+                if ! kill -0 "$core" 2>/dev/null; then break; fi
+                sleep 0.1
+            done
+            kill -KILL "$core" 2>/dev/null || true
+        fi
+        wait "$core" 2>/dev/null || true
+        exit "$result"
+    }
+    trap cleanup EXIT
+    trap 'exit 1' HUP INT TERM
+    ready=0
+    for ((attempt = 0; attempt < 50; attempt++)); do
+        kill -0 "$core" 2>/dev/null || break
+        if "$socket_status" -Hlnpt "sport = :$target" |
+            grep -F "127.0.0.1:$target " | grep -Fq "pid=$core,"; then
+            ready=1
+            break
+        fi
+        sleep 0.1
+    done
+    (( ready ))
+    printf 'READY\n'
+    while kill -0 "$core" 2>/dev/null; do
+        if IFS= read -r -t 1 _; then exit 0; else result=$?; fi
+        if (( result <= 128 )); then exit 0; fi
+    done
+    exit 1
 elif [[ $operation == dns ]]; then
     [[ $target =~ ^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,14}$ ]] || exit 2
     current_dns() { "$engine" dns "$target" | sed 's/^[^:]*:[[:space:]]*//'; }
     baseline=$(current_dns)
-    applied=''
+    applied="$*"
     cleanup() {
         local result=$? current
         local -a original
         trap - EXIT
-        if [[ -n $applied ]] && current=$(current_dns) && [[ $current == "$applied" ]]; then
+        if ! current=$(current_dns); then
+            result=1
+        elif [[ $current == "$applied" && $current != "$baseline" ]]; then
             if [[ -n $baseline ]]; then
                 read -r -a original <<< "$baseline"
                 "$engine" dns "$target" "${original[@]}" >&2 || result=1
             else
                 "$engine" dns "$target" "" >&2 || result=1
             fi
+            if ! current=$(current_dns) || [[ $current != "$baseline" ]]; then
+                result=1
+            fi
         fi
         exit "$result"
     }
     trap cleanup EXIT
     trap 'exit 1' HUP INT TERM
-    "$engine" dns "$target" "$@" >&2
-    applied="$*"
-    if current=$(current_dns); then applied=$current; fi
+    dns_result=0
+    "$engine" dns "$target" "$@" >&2 || dns_result=$?
+    current=$(current_dns) || exit 1
+    applied=$current
+    (( dns_result == 0 )) || exit "$dns_result"
 elif [[ $operation == share ]]; then
     # Console SharePoint: route a LAN interface's clients out through the tunnel with NAT.
     # $engine is iptables, $target the tunnel interface, $1 the interface consoles are on.

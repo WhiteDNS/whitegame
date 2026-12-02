@@ -575,7 +575,7 @@ class TunnelController @Inject constructor(
     /** The app is closing: DNS goes back to Android's own. A live tunnel is left alone. */
     fun onAppClosed() {
         stopSystemDns()
-        setPreferredDns(null)
+        _preferredDns.value = null
     }
 
     /** Non-null when the user still has to approve the VPN. Hand it to an activity launcher. */
@@ -613,7 +613,6 @@ class TunnelController @Inject constructor(
         if (tunnel.isXray) {
             if (WhiteGameVpnService.isRunning || _systemDns.value.dns != null) {
                 runCatching { context.startService(WhiteGameVpnService.disconnectIntent(context)) }
-                stopSystemDns()
             }
         } else if (XrayBridge.isRunning || usingXray) {
             // Establishing the replacement VPN also revokes Xray if the stop request fails.
@@ -689,20 +688,18 @@ class TunnelController @Inject constructor(
         dnsJob?.cancel()
         _error.value = ""
         _status.value = "Disconnecting…"
-        if (usingXray) {
-            _state.value = TunnelState.DISCONNECTING
-            val sent = runCatching { XrayBridge.disconnect(context, user = true) }.isSuccess
-            watchdog = scope.launch {
-                if (sent) delay(15_000)
-                if (_state.value == TunnelState.DISCONNECTING) {
-                    _state.value = previous
-                    _status.value = "Could not confirm VPN stopped. Try again."
-                    _error.value = _status.value
-                }
+        _state.value = TunnelState.DISCONNECTING
+        val sent = runCatching {
+            if (usingXray) XrayBridge.disconnect(context, user = true)
+            else checkNotNull(context.startService(WhiteGameVpnService.disconnectIntent(context, user = true)))
+        }.isSuccess
+        watchdog = scope.launch {
+            if (sent) delay(15_000)
+            if (_state.value == TunnelState.DISCONNECTING) {
+                _state.value = previous
+                _status.value = "Could not confirm VPN stopped. Try again."
+                _error.value = _status.value
             }
-        } else {
-            stopBackend()
-            disconnected("Not connected")
         }
     }
 

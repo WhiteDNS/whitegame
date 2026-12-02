@@ -100,6 +100,18 @@ internal fun StatusPage(page: PageContext) {
     }
     Card {
         CardHeader("Session", "Starts when a tunnel comes up")
+        if (state.phase.isLive && (!DesktopPlatform.linux || state.proxyPort != null)) {
+            KeyValues(listOfNotNull(
+                DesktopField("Connection mode", tr(state.activeConnectionMode.label)),
+                state.proxyPort?.let { DesktopField("HTTP / SOCKS5", "127.0.0.1:$it") },
+                state.systemProxyApplied?.let {
+                    DesktopField("System proxy", tr(if (it) "Applied" else "Changed outside WhiteGame"))
+                },
+                state.proxyExit?.takeIf { state.activeConnectionMode.usesTun && state.showsProxyIp }?.let { observed ->
+                    DesktopField("Public IP via the local proxy", listOfNotNull(observed.country, observed.ip).joinToString(" · "))
+                }
+            ))
+        }
         KeyValues(state.session.ifEmpty {
             listOf(
                 DesktopField("Handshake", "None yet"),
@@ -203,12 +215,13 @@ private fun ProfileCard(profile: DesktopProfile, page: PageContext) {
     Card(spacing = 10.dp) {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             UiText(profile.name, UiType.cardTitle, translate = false, modifier = Modifier.weight(1f, fill = false), maxLines = 1)
-            if (active) Badge("Connected", ui.primary) else if (current) Badge("Selected")
+            if (active) Badge(state.connectionLabel, ui.primary) else if (current) Badge("Selected")
             Spacer(Modifier.weight(1f))
             Badge(profile.kind, translate = false)
         }
         UiText(profile.endpoint.ifBlank { tr("No endpoint") }, UiType.mono, ui.mutedForeground, monospace = true, translate = false)
-        UiText(profile.routeLabel, UiType.caption, ui.mutedForeground)
+        val mode = if (active) state.activeConnectionMode else state.modeFor(profile)
+        UiText(if (mode == WindowsConnectionMode.TUN) profile.routeLabel else mode.label, UiType.caption, ui.mutedForeground)
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             UiButton(if (current) "Selected" else "Select", { page.dispatch(DesktopAction.SelectProfile(profile.id)) },
                 enabled = page.idle && !active && !current, size = ButtonSize.Small, kind = if (current) ButtonKind.Secondary else ButtonKind.Outline)
@@ -550,6 +563,25 @@ internal fun SettingsPage(page: PageContext) {
     PageHeader("Settings", "Connection behaviour, engines and the event log")
     Card {
         CardHeader("Connection", "Applies to the next connection")
+        if (!DesktopPlatform.linux) {
+            Legend("Xray connection mode")
+            for (modes in WindowsConnectionMode.entries.chunked(2)) {
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    modes.forEach { mode ->
+                        UiButton(mode.label, { page.dispatch(DesktopAction.ConnectionMode(mode)) },
+                            enabled = page.idle && !isLive && !state.recoveryRequired, size = ButtonSize.Small,
+                            kind = if (state.connectionMode == mode) ButtonKind.Primary else ButtonKind.Outline)
+                    }
+                }
+            }
+            Notice(when (state.connectionMode) {
+                WindowsConnectionMode.TUN -> "Routes device traffic through the tunnel."
+                WindowsConnectionMode.PROXY -> "Apps you configure can use the local HTTP or SOCKS5 address shown in Status."
+                WindowsConnectionMode.SYSTEM_PROXY -> "Windows apps that follow system proxy settings use the local proxy."
+                WindowsConnectionMode.TUN_AND_PROXY -> "Routes device traffic and sets the Windows proxy for compatible apps."
+            })
+            Divider()
+        }
         SwitchRow("Switch on timeout", "Moves to the next fastest saved tunnel the moment the current one times out or stops answering",
             state.failover, { page.dispatch(DesktopAction.Failover(it)) })
         Divider()
@@ -563,7 +595,10 @@ internal fun SettingsPage(page: PageContext) {
         if (!DesktopPlatform.linux) {
             Divider()
             SwitchRow("Kill switch", null, state.killSwitch, { page.dispatch(DesktopAction.KillSwitch(it)) }, enabled = !isLive && page.idle)
-        } else Notice("WireGuard and AmneziaWG use the installed Linux tunnel tools.")
+        } else {
+            Notice("WireGuard and AmneziaWG use the installed Linux tunnel tools.")
+            Notice("Xray provides a local HTTP or SOCKS5 proxy.")
+        }
     }
     ConsoleSharingCard(page)
     Card {

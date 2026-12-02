@@ -1,6 +1,7 @@
 package com.whitegame.app.network
 
 import java.net.HttpURLConnection
+import java.net.Proxy
 import java.net.URL
 
 /**
@@ -17,11 +18,14 @@ object PublicIp {
     fun lookup(timeoutMs: Int = 5000): String = exit(timeoutMs).ip
 
     /** Blocking; call off the main thread. */
-    fun exit(timeoutMs: Int = 5000): Exit {
-        val connection = URL(TRACE).openConnection() as HttpURLConnection
+    fun exit(timeoutMs: Int = 5000, proxy: Proxy? = null): Exit {
+        val url = URL(TRACE)
+        val connection = (if (proxy == null) url.openConnection() else url.openConnection(proxy)) as HttpURLConnection
         try {
             connection.connectTimeout = timeoutMs
             connection.readTimeout = timeoutMs
+            connection.instanceFollowRedirects = false
+            connection.useCaches = false
             val body = connection.inputStream.bufferedReader().use { it.readText() }
             val ip = parse(body) ?: throw IllegalStateException("Cloudflare did not report an IP address")
             return Exit(ip, country(body))

@@ -22,15 +22,17 @@ internal object DesktopPlatform {
     fun network(directory: Path): DesktopNetwork = when {
         linux -> LinuxNetwork()
         // Development only: the old path that asks for administrator approval on every connect.
-        System.getenv("WHITEGAME_DIRECT_NETWORK") == "1" -> WindowsNetworkAdapter(WindowsTunnels(directory))
-        else -> WindowsServiceNetwork()
+        System.getenv("WHITEGAME_DIRECT_NETWORK") == "1" ->
+            WindowsProxyNetwork(WindowsNetworkAdapter(WindowsTunnels(directory)), directory)
+        else -> WindowsProxyNetwork(WindowsServiceNetwork(), directory)
     }
 }
 
 internal interface DesktopNetwork : AutoCloseable {
     /** [share] is the adapter consoles reach this PC through; null keeps the tunnel to this PC only. */
     /** [fragment] splits the TLS ClientHello of Xray configs so SNI filtering cannot read the server name. */
-    fun connect(name: String, text: String, killSwitch: Boolean, autoReconnect: Boolean, preferredDns: List<String>, share: String? = null, fragment: Boolean = false)
+    fun connect(name: String, text: String, killSwitch: Boolean, autoReconnect: Boolean, preferredDns: List<String>,
+        share: String? = null, fragment: Boolean = false, mode: WindowsConnectionMode = WindowsConnectionMode.TUN)
     fun disconnect()
     /** Adapters a console can be connected through, as name to description. */
     fun shareAdapters(): List<DesktopField>
@@ -40,8 +42,9 @@ internal interface DesktopNetwork : AutoCloseable {
 }
 
 private class WindowsNetworkAdapter(private val backend: WindowsTunnels) : DesktopNetwork {
-    override fun connect(name: String, text: String, killSwitch: Boolean, autoReconnect: Boolean, preferredDns: List<String>, share: String?, fragment: Boolean) =
-        backend.connect(name, text, killSwitch, autoReconnect, preferredDns, share, fragment)
+    override fun connect(name: String, text: String, killSwitch: Boolean, autoReconnect: Boolean, preferredDns: List<String>,
+        share: String?, fragment: Boolean, mode: WindowsConnectionMode) =
+        backend.connect(name, text, killSwitch, autoReconnect, preferredDns, share, fragment, mode)
 
     override fun shareAdapters(): List<DesktopField> = windowsShareAdapters()
     override fun disconnect() = backend.disconnect()

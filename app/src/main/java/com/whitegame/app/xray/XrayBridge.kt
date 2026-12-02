@@ -16,6 +16,7 @@ import android.os.Messenger
 import androidx.core.content.ContextCompat
 import com.whitegame.app.connection.TunnelBus
 import com.whitegame.app.connection.TunnelStats
+import com.whitegame.app.i18n.tr
 import com.whitegame.app.network.RouteProbe
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
@@ -26,6 +27,7 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
+import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicLong
 
@@ -37,6 +39,7 @@ import java.util.concurrent.atomic.AtomicLong
 object XrayBridge {
     const val ACTION_EVENT = "com.whitegame.app.XRAY_EVENT"
     const val EXTRA_EVENT = "event"
+    const val EXTRA_SESSION = "session"
     const val EVENT_CONNECTED = "connected"
     const val EVENT_DISCONNECTED = "disconnected"
     const val EVENT_FAILED = "failed"
@@ -65,7 +68,9 @@ object XrayBridge {
 
     private var registered = false
     private var canRecover = true
-    private var stopPending = false
+    private var session: String? = null
+    private var stopPending: Boolean? = null
+    private var serviceWatcher: ServiceConnection? = null
     private var lastRx = 0L
     private var lastTx = 0L
     private var lastAt = 0L
@@ -76,40 +81,41 @@ object XrayBridge {
         ContextCompat.registerReceiver(
             context.applicationContext,
             object : BroadcastReceiver() {
-                override fun onReceive(ctx: Context, intent: Intent) = onEvent(intent)
+                override fun onReceive(ctx: Context, intent: Intent) = onEvent(ctx.applicationContext, intent)
             },
             IntentFilter(ACTION_EVENT),
             ContextCompat.RECEIVER_NOT_EXPORTED
         )
     }
 
-    private fun onEvent(intent: Intent) {
-        when (intent.getStringExtra(EXTRA_EVENT)) {
+    private fun onEvent(context: Context, intent: Intent) {
+        val event = intent.getStringExtra(EXTRA_EVENT)
+        val reportedSession = intent.getStringExtra(EXTRA_SESSION)
+        val user = intent.getBooleanExtra(EXTRA_USER, false)
+        val recovering = canRecover && (event == EVENT_CONNECTED || event == EVENT_STATS) &&
+            !intent.getStringExtra(EXTRA_ID).isNullOrBlank()
+        if (!acceptsXrayEvent(session, reportedSession, recovering) &&
+            !(session == null && event == EVENT_DISCONNECTED && (stopPending != null || (canRecover && user)))) return
+        when (event) {
             EVENT_CONNECTED -> {
-                if (!stopPending) reportConnected(intent, recovered = canRecover)
+                if (stopPending == null) reportConnected(context, intent, recovered = recovering)
             }
             EVENT_DISCONNECTED -> {
-                val user = intent.getBooleanExtra(EXTRA_USER, false)
-                if (!isRunning && !stopPending && !user) return
-                canRecover = false
-                stopPending = false
-                isRunning = false
-                latencyMs = null
+                clearSession(context)
                 TunnelBus.emit(TunnelBus.Event.Disconnected("Disconnected", user, xray = true))
             }
             EVENT_FAILED -> {
-                if (stopPending) return
-                isRunning = false
-                latencyMs = null
+                if (stopPending != null) return
+                clearSession(context)
                 lastError = intent.getStringExtra(EXTRA_MESSAGE).orEmpty()
                 TunnelBus.emit(TunnelBus.Event.Failed(lastError, xray = true))
             }
-            EVENT_PROBLEM -> lastError = intent.getStringExtra(EXTRA_MESSAGE).orEmpty()
+            EVENT_PROBLEM -> if (stopPending == null) lastError = intent.getStringExtra(EXTRA_MESSAGE).orEmpty()
             EVENT_STATS -> {
-                if (stopPending) return
+                if (stopPending != null) return
                 if (!isRunning) {
-                    if (!canRecover || intent.getStringExtra(EXTRA_ID).isNullOrBlank()) return
-                    reportConnected(intent, recovered = true)
+                    if (!recovering) return
+                    reportConnected(context, intent, recovered = true)
                 }
                 val rx = intent.getLongExtra(EXTRA_RX, 0)
                 val tx = intent.getLongExtra(EXTRA_TX, 0)
@@ -130,13 +136,59 @@ object XrayBridge {
         }
     }
 
-    private fun reportConnected(intent: Intent, recovered: Boolean) {
+    private fun reportConnected(context: Context, intent: Intent, recovered: Boolean) {
+        session = intent.getStringExtra(EXTRA_SESSION)
         canRecover = false
         isRunning = true
         lastError = ""
         lastRx = 0; lastTx = 0; lastAt = 0
         TunnelBus.emit(TunnelBus.Event.Connected(intent.getStringExtra(EXTRA_ID).orEmpty(), "", xray = true,
             dnsServers = intent.getStringArrayListExtra(EXTRA_DNS_SERVERS).orEmpty(), recovered = recovered))
+        watchService(context)
+    }
+
+    private fun watchService(context: Context) {
+        if (serviceWatcher != null) return
+        val watcher = object : ServiceConnection {
+            override fun onServiceConnected(name: ComponentName?, binder: IBinder?) = Unit
+            override fun onServiceDisconnected(name: ComponentName?) = serviceLost()
+            override fun onBindingDied(name: ComponentName?) = serviceLost()
+            override fun onNullBinding(name: ComponentName?) = serviceLost()
+
+            private fun serviceLost() {
+                if (serviceWatcher !== this) return
+                val stoppedBy = stopPending
+                clearSession(context)
+                // A crashed foreground service can still have a restart record and notification.
+                runCatching { context.stopService(Intent(context, XrayVpnService::class.java)) }
+                if (stoppedBy != null) {
+                    TunnelBus.emit(TunnelBus.Event.Disconnected("Disconnected", stoppedBy, xray = true))
+                } else {
+                    lastError = tr("Xray process stopped")
+                    TunnelBus.emit(TunnelBus.Event.Failed(lastError, xray = true))
+                }
+            }
+        }
+        serviceWatcher = watcher
+        val intent = Intent(context, XrayVpnService::class.java).setAction(XrayVpnService.ACTION_WATCH)
+        if (!runCatching { context.bindService(intent, watcher, Context.BIND_AUTO_CREATE) }.getOrDefault(false)) {
+            stopWatching(context)
+        }
+    }
+
+    private fun stopWatching(context: Context) {
+        val watcher = serviceWatcher ?: return
+        serviceWatcher = null
+        runCatching { context.unbindService(watcher) }
+    }
+
+    private fun clearSession(context: Context) {
+        stopWatching(context)
+        session = null
+        canRecover = false
+        stopPending = null
+        isRunning = false
+        latencyMs = null
     }
 
     fun connect(
@@ -149,21 +201,23 @@ object XrayBridge {
             TunnelBus.emit(TunnelBus.Event.Failed(UNSUPPORTED, xray = true))
             return
         }
-        lastError = ""
-        canRecover = false
-        stopPending = false
-        val intent = XrayVpnService.connectIntent(context, id, name, XrayConfig.tunConfig(parsed, dns, fragment = fragment), dns, selectedApps)
+        val nextSession = UUID.randomUUID().toString()
+        val intent = XrayVpnService.connectIntent(context, id, name, XrayConfig.tunConfig(parsed, dns, fragment = fragment),
+            dns, selectedApps, nextSession)
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) context.startForegroundService(intent)
         else context.startService(intent)
+        clearSession(context.applicationContext)
+        lastError = ""
+        session = nextSession
     }
 
     fun disconnect(context: Context, user: Boolean) {
         canRecover = false
-        stopPending = true
+        stopPending = user
         try {
-            checkNotNull(context.startService(XrayVpnService.disconnectIntent(context, user)))
+            checkNotNull(context.startService(XrayVpnService.disconnectIntent(context, user, session)))
         } catch (e: Exception) {
-            stopPending = false
+            stopPending = null
             throw e
         }
     }
@@ -309,3 +363,6 @@ object XrayBridge {
         }
     }
 }
+
+internal fun acceptsXrayEvent(expected: String?, received: String?, recovering: Boolean): Boolean =
+    if (expected == null) recovering && !received.isNullOrBlank() else expected == received

@@ -32,6 +32,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.async
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -40,6 +41,8 @@ import java.util.UUID
 import javax.swing.SwingUtilities
 import kotlin.coroutines.CoroutineContext
 import java.net.InetAddress
+import java.net.InetSocketAddress
+import java.net.Proxy
 import java.nio.file.Files
 
 internal class DesktopController(
@@ -73,6 +76,8 @@ internal class DesktopController(
         failover = store.flag("failover", true),
         competitive = store.flag("competitive", false),
         tlsFragment = store.flag("tlsFragment", true),
+        connectionMode = WindowsConnectionMode.entries.firstOrNull { it.name == store.string("connectionMode") }
+            ?: WindowsConnectionMode.TUN,
         shareAdapter = store.string("shareAdapter").ifBlank { null },
         lanProxy = store.flag("lanProxy", false),
         preferredDns = store.string("preferredDns").ifBlank { null },
@@ -186,6 +191,9 @@ internal class DesktopController(
                     preference("tlsFragment", action.enabled) { copy(tlsFragment = action.enabled) }
                     if (state.phase.isLive) notice("TLS fragment applies on the next connection.")
                 }
+                is DesktopAction.ConnectionMode -> preference("connectionMode", action.mode.name) {
+                    copy(connectionMode = action.mode)
+                }
                 is DesktopAction.Competitive -> {
                     preference("competitive", action.enabled) { copy(competitive = action.enabled) }
                     if (state.phase.isLive) notice("Competitive mode applies on the next connection.")
@@ -207,7 +215,9 @@ internal class DesktopController(
                     syncProxy()
                 }
                 DesktopAction.CheckPublicIp -> run("Checking your public IP…") {
-                    val ip = withContext(Dispatchers.IO) { PublicIp.lookup() }
+                    val proxy = if (state.activeConnectionMode.usesTun) Proxy.NO_PROXY
+                        else state.proxyPort?.let(::httpProxy) ?: Proxy.NO_PROXY
+                    val ip = withContext(Dispatchers.IO) { PublicIp.exit(proxy = proxy).ip }
                     update { copy(publicIp = ip) }
                 }
                 is DesktopAction.TestPaths -> run("Testing direct and relay paths…") { testPaths(action.id) }
@@ -484,37 +494,31 @@ internal class DesktopController(
         }.getOrDefault(profile.config)
     }
 
-    /** The chosen resolver first, then the fastest others from the last DNS test, so the system falls back at once. */
-    private fun dnsServers(primary: String?): List<String> {
-        val chosen = dnsAddressList(primary).orEmpty()
-        if (chosen.isEmpty()) return emptyList()
-        val fallbacks = state.dns.filter { it.latencyMs != null }.mapNotNull { normalizedDnsAddress(it.endpoint) }
-        return (chosen + fallbacks).distinct().take(maxOf(3, chosen.size))
-    }
-
     private suspend fun connectOnce(profile: DesktopProfile, path: String?, preferredDns: String?) {
         val previousId = state.activeId
         exitLookup?.cancel()
         update { copy(phase = DesktopPhase.CONNECTING, activeId = profile.id, connectionMessage = "Waiting for the system…") }
         try {
+            val mode = state.modeFor(profile)
             // Only the resolvers the user picked: the fastest ones from a DNS test were measured outside
             // the tunnel, and LAN-only ones (such as 10.202.10.10) cannot answer through it.
-            val chosen = dnsAddressList(preferredDns).orEmpty()
+            val chosen = dnsAddressList(preferredDns).orEmpty().takeIf { mode.usesTun }.orEmpty()
             val dns = chosen.filter(::reachableThroughTunnel)
             if (dns.size < chosen.size) {
                 EventLog.warn(tr("Local DNS unavailable through the tunnel · %s", (chosen - dns.toSet()).joinToString(", ")))
             }
-            val killSwitch = state.killSwitch
+            val killSwitch = state.killSwitch && mode.usesTun
             val reconnect = state.autoReconnect
             val relay = state.relays[profile.id]?.address?.takeIf { path == RelayPath.RELAY }
             val config = tunedConfig(profile).let { text ->
                 if (relay == null) text else RelayPath.apply(AwgConfig.parse(text), relay).toConfText()
             }
             pingWindow.clear()
-            update { copy(activePath = path, pingProbe = null, pingStats = null, exit = null) }
-            val share = state.shareAdapter
+            exitCheckedAt = 0
+            update { copy(activePath = path, pingProbe = null, pingStats = null, exit = null, proxyExit = null) }
+            val share = state.shareAdapter.takeIf { mode.usesTun }
             val fragment = state.tlsFragment
-            withContext(Dispatchers.IO) { tunnels.connect(profile.name, config, killSwitch, reconnect, dns, share, fragment) }
+            withContext(Dispatchers.IO) { tunnels.connect(profile.name, config, killSwitch, reconnect, dns, share, fragment, mode) }
             lastAnswerAt = System.currentTimeMillis()
             update { copy(connectionSince = System.currentTimeMillis(), latencyHistory = emptyList()) }
             refreshSession()
@@ -542,22 +546,30 @@ internal class DesktopController(
                 val status = tunnels.status()
                 val liveId = activeId ?: profiles.firstOrNull { status.connected && it.name == status.name }?.id
                 val profile = profiles.firstOrNull { it.id == liveId } ?: return@runCatching Triple(status, null, null)
-                val host = profile.probeHost(target)
+                val socksPort = status.proxyPort.takeUnless { status.mode.usesTun }
+                val host = if (socksPort == null) profile.probeHost(target) else target.hosts.firstOrNull()
                 if (!status.connected || host == null) return@runCatching Triple(status, null, null)
+                if (host == "1.1.1.1" && socksPort == null && status.cloudflareIpv4OnTunnel == false) {
+                    return@runCatching Triple(status, null, null)
+                }
                 val method = if (status.engine == "xray") "TLS" else "TCP"
                 // A TCP handshake is one round trip, like a ping. Xray's TUN stack answers TCP handshakes itself,
                 // though, so through Xray only a TLS handshake shows the far end answered.
-                val ping = if (samplePing) {
+                val ping = if (samplePing && socksPort != null) {
+                    RouteProbe.probe(host, socksPort = socksPort).ms
+                } else if (samplePing) {
                     val addresses = runCatching { InetAddress.getAllByName(host).filter(profile::routesProbeAddress) }.getOrDefault(emptyList())
                     if (method == "TLS") RouteProbe.probe(host, ips = addresses.map { it.hostAddress }).ms
                     else addresses.firstOrNull()?.let { RouteProbe.connectMs(it.hostAddress) }
                 } else null
                 val authority = if (':' in host) "[$host]" else host
-                Triple(status, ping?.toDouble(), "$method · $authority:443")
+                val transport = if (socksPort == null) method else "SOCKS5 / TLS"
+                Triple(status, ping?.toDouble(), "$transport · $authority:443")
             }.getOrNull()
         } ?: return
         if (samplePing && (state.activeId != activeId || applyingNetwork)) return
         val (status, ping, probe) = result
+        if (status.phase == "unavailable") return
         if (samplePing && target != pingTarget()) return
         val sample = samplePing && probe != null
         // The service keeps a tunnel up across an app restart; adopt it so ping and uptime resume.
@@ -579,17 +591,24 @@ internal class DesktopController(
                 else -> DesktopPhase.DISCONNECTED
             }
         }
-        if (nextPhase != DesktopPhase.CONNECTED) pingWindow.clear()
+        if (nextPhase != DesktopPhase.CONNECTED || probe == null) pingWindow.clear()
         else if (sample) pingWindow.add(ping?.toLong())
         val overdue = handshakeOverdueSeconds(status)
         update {
             copy(
-                exit = exit.takeIf { nextPhase == DesktopPhase.CONNECTED && liveId == this.activeId && showsObservedIp },
+                exit = exit.takeIf { nextPhase == DesktopPhase.CONNECTED && liveId == this.activeId &&
+                    showsObservedIp && status.cloudflareIpv4OnTunnel != false },
+                proxyExit = proxyExit.takeIf { nextPhase == DesktopPhase.CONNECTED && liveId == this.activeId &&
+                    status.proxyPort != null && status.proxyPort == proxyPort },
                 activeId = liveId.takeIf { nextPhase.isLive },
                 selectedId = if (liveId != activeId && liveId != null) liveId else selectedId,
                 phase = nextPhase,
                 recoveryRequired = status.phase == "recovery",
-                windowsDns = status.dnsServers,
+                effectiveDns = status.dnsServers,
+                activeConnectionMode = status.mode,
+                proxyPort = status.proxyPort.takeIf { nextPhase.isLive },
+                systemProxyApplied = status.systemProxyApplied,
+                cloudflareIpv4OnTunnel = status.cloudflareIpv4OnTunnel,
                 systemDnsSession = status.systemDnsSession,
                 pingProbe = probe,
                 pingTarget = target.name,
@@ -599,7 +618,7 @@ internal class DesktopController(
                 } ?: status.detail,
                 connectionSince = (connectionSince ?: System.currentTimeMillis().takeIf { liveId != activeId }).takeIf { nextPhase.isLive },
                 latencyHistory = when {
-                    nextPhase != DesktopPhase.CONNECTED -> emptyList()
+                    nextPhase != DesktopPhase.CONNECTED || probe == null -> emptyList()
                     sample -> (latencyHistory + ping).takeLast(40)
                     else -> latencyHistory
                 },
@@ -611,19 +630,39 @@ internal class DesktopController(
             )
         }
         syncProxy()
-        if (!state.showsObservedIp) exitLookup?.cancel()
-        else if (state.exit == null && exitLookup?.isActive != true) lookUpExit(liveId)
+        if (!state.showsObservedIp && !state.showsProxyIp) {
+            exitLookup?.cancel()
+            exitCheckedAt = 0
+        } else if (exitLookup?.isActive != true && System.currentTimeMillis() - exitCheckedAt >= 30_000) {
+            lookUpExits(liveId)
+        }
     }
 
     private var exitLookup: Job? = null
+    private var exitCheckedAt = 0L
 
-    /** Asks Cloudflare which IP and country it sees on the system's current route. */
-    private fun lookUpExit(activeId: String?) {
+    private fun lookUpExits(activeId: String?) {
+        val checkTunnel = state.showsObservedIp
+        val port = state.proxyPort.takeIf { state.showsProxyIp }
+        exitCheckedAt = System.currentTimeMillis()
         exitLookup = scope.launch {
-            val exit = withContext(Dispatchers.IO) { runCatching { PublicIp.exit() }.getOrNull() } ?: return@launch
-            if (state.activeId == activeId && state.showsObservedIp) update { copy(exit = exit) }
+            val tunnel = if (checkTunnel) async(Dispatchers.IO) {
+                runCatching { PublicIp.exit(proxy = Proxy.NO_PROXY) }.getOrNull()
+            } else null
+            val proxy = port?.let {
+                async(Dispatchers.IO) { runCatching { PublicIp.exit(proxy = httpProxy(it)) }.getOrNull() }
+            }
+            val tunnelResult = tunnel?.await()
+            val proxyResult = proxy?.await()
+            if (state.activeId != activeId) return@launch
+            update {
+                copy(exit = tunnelResult.takeIf { showsObservedIp },
+                    proxyExit = proxyResult.takeIf { showsProxyIp && port == proxyPort })
+            }
         }
     }
+
+    private fun httpProxy(port: Int): Proxy = Proxy(Proxy.Type.HTTP, InetSocketAddress("127.0.0.1", port))
 
     /** Seconds since connecting while the server has still not answered, once that exceeds the connect timeout. */
     private fun handshakeOverdueSeconds(status: WindowsTunnelStatus): Long? {
@@ -772,7 +811,7 @@ internal class DesktopController(
         }.orEmpty()
         val resolver = chosen.takeIf { it.isNotEmpty() }?.joinToString(", ")
         val active = state.profiles.firstOrNull { it.id == state.activeId }
-        val throughTunnel = active != null && state.phase.isLive
+        val throughTunnel = active != null && state.phase.isLive && state.activeConnectionMode.usesTun
         if (active != null && throughTunnel) {
             withContext(Dispatchers.IO) { tunnels.restoreDns() }
             connect(active, preferredDns = resolver)
@@ -780,10 +819,10 @@ internal class DesktopController(
             try {
                 withContext(Dispatchers.IO) {
                     if (resolver == null) tunnels.restoreDns()
-                    else tunnels.applyDns(if (DesktopPlatform.linux) dnsServers(resolver) else chosen)
+                    else tunnels.applyDns(chosen)
                 }
             } finally {
-                if (!DesktopPlatform.linux) refreshSession()
+                refreshSession()
             }
         }
         preference("preferredDns", resolver) { copy(preferredDns = resolver) }
@@ -791,7 +830,7 @@ internal class DesktopController(
         when {
             resolver == null -> notice(if (throughTunnel) tr("Restored the tunnel's default DNS.") else "Restored the default DNS settings.")
             skipped.isNotEmpty() -> notice(tr("Local DNS unavailable through the tunnel · %s", skipped.joinToString(", ")))
-            state.appliedDns == null -> notice(tr("Windows could not confirm the selected DNS."))
+            state.appliedDns == null -> notice(tr("Could not confirm the selected DNS."))
             else -> {
                 EventLog.info(tr("DNS set to %s", resolver))
                 notice(tr("Using DNS %s.", resolver))
@@ -836,6 +875,7 @@ internal class DesktopController(
         require(game.hosts.isNotEmpty()) { "This game has no catalog HTTPS endpoint." }
         val routes = buildList {
             add(ProbeRoute.Current)
+            state.proxyPort?.let { add(ProbeRoute.LocalProxy(it)) }
             if (compare) {
                 (dnsAddressList(state.preferredDns).orEmpty() + listOf("1.1.1.1", "8.8.8.8", "9.9.9.9"))
                     .distinct().take(4).forEach { add(ProbeRoute.Resolver(it)) }

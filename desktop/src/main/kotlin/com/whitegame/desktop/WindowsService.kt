@@ -208,7 +208,8 @@ internal class NetworkPipeServer(private val backend: WindowsTunnels) : AutoClos
             val profile = request.optString("profile")
             require(profile.isNotBlank() && profile.length <= WindowsService.MAX_MESSAGE / 2) { "Invalid tunnel profile." }
             backend.connect(name, profile, request.optBoolean("killSwitch"), request.optBoolean("reconnect", true),
-                strings(request.optJSONArray("dns")), request.optString("share").ifBlank { null }, request.optBoolean("fragment"))
+                strings(request.optJSONArray("dns")), request.optString("share").ifBlank { null }, request.optBoolean("fragment"),
+                WindowsConnectionMode.valueOf(request.optString("mode", WindowsConnectionMode.TUN.name)))
             emptyMap()
         }
         "disconnect" -> { backend.disconnect(); emptyMap() }
@@ -268,6 +269,8 @@ internal fun WindowsTunnelStatus.toJson(): JSONObject = JSONObject()
     .put("rx", rxBytes).put("tx", txBytes).put("handshake", lastHandshakeSeconds)
     .put("phase", phase).put("share", share).put("awaitingHandshake", awaitingHandshake).put("engine", engine)
     .put("dns", JSONArray(dnsServers)).put("systemDnsSession", systemDnsSession)
+    .put("mode", mode.name).put("proxyPort", proxyPort)
+    .put("cloudflareIpv4OnTunnel", cloudflareIpv4OnTunnel)
 
 internal fun windowsTunnelStatus(json: JSONObject): WindowsTunnelStatus = WindowsTunnelStatus(
     json.optBoolean("connected"),
@@ -281,17 +284,22 @@ internal fun windowsTunnelStatus(json: JSONObject): WindowsTunnelStatus = Window
     json.optBoolean("awaitingHandshake"),
     json.optString("engine").ifBlank { null },
     readDnsAddresses(json.optJSONArray("dns")),
-    json.optBoolean("systemDnsSession")
+    json.optBoolean("systemDnsSession"),
+    WindowsConnectionMode.entries.firstOrNull { it.name == json.optString("mode") } ?: WindowsConnectionMode.TUN,
+    json.optInt("proxyPort").takeIf { it in 1..65535 },
+    json.opt("cloudflareIpv4OnTunnel") as? Boolean
 )
 
 // ---------------------------------------------------------------- the app's side
 
 /** The app's network on Windows: every privileged change goes through the installed service. */
 internal class WindowsServiceNetwork : DesktopNetwork {
-    override fun connect(name: String, text: String, killSwitch: Boolean, autoReconnect: Boolean, preferredDns: List<String>, share: String?, fragment: Boolean) {
+    override fun connect(name: String, text: String, killSwitch: Boolean, autoReconnect: Boolean, preferredDns: List<String>,
+        share: String?, fragment: Boolean, mode: WindowsConnectionMode) {
         ensureService()
         call(JSONObject().put("op", "connect").put("name", name).put("profile", text).put("killSwitch", killSwitch)
-            .put("reconnect", autoReconnect).put("fragment", fragment).put("dns", JSONArray(preferredDns)).put("share", share))
+            .put("reconnect", autoReconnect).put("fragment", fragment).put("dns", JSONArray(preferredDns))
+            .put("share", share).put("mode", mode.name))
     }
 
     override fun disconnect() {
@@ -300,7 +308,10 @@ internal class WindowsServiceNetwork : DesktopNetwork {
 
     override fun status(): WindowsTunnelStatus = runCatching {
         windowsTunnelStatus(call(JSONObject().put("op", "status"), quiet = true))
-    }.getOrElse { WindowsTunnelStatus(false, null, "Disconnected", phase = "stopped") }
+    }.getOrElse {
+        val phase = if (WindowsService.runningProcessId() == null) "stopped" else "unavailable"
+        WindowsTunnelStatus(false, null, "Disconnected", phase = phase)
+    }
 
     override fun applyDns(addresses: List<String>) {
         ensureService()

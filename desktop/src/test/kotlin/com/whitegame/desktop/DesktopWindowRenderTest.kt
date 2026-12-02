@@ -81,9 +81,9 @@ class DesktopWindowRenderTest {
 
         compose.onNodeWithText("Use DNS").performScrollTo().performClick()
         assertEquals(DesktopAction.ApplyDns(address), actions.single())
-        state = state.copy(windowsDns = listOf(address), systemDnsSession = true)
+        state = state.copy(effectiveDns = listOf(address), systemDnsSession = true)
         compose.onNodeWithContentDescription("Applied").assertIsNotEnabled()
-        state = state.copy(windowsDns = emptyList())
+        state = state.copy(effectiveDns = emptyList())
         compose.onNodeWithText("DNS could not be confirmed").assertExists()
         compose.onNodeWithText("Use DNS").assertExists()
     }

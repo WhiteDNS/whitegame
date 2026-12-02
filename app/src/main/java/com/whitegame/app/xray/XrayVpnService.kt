@@ -7,8 +7,10 @@ import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
 import android.net.VpnService
+import android.os.Binder
 import android.os.Build
 import android.os.Handler
+import android.os.IBinder
 import android.os.Looper
 import android.os.ParcelFileDescriptor
 import android.util.Log
@@ -43,12 +45,18 @@ class XrayVpnService : VpnService() {
 
     private var controller: CoreController? = null
     private var tun: ParcelFileDescriptor? = null
+    private val statusBinder = Binder()
+    private var session: String? = null
     @Volatile private var latestStartId = 0
+
+    override fun onBind(intent: Intent): IBinder? =
+        if (intent.action == ACTION_WATCH) statusBinder.takeIf { session != null } else super.onBind(intent)
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         latestStartId = startId
         when (intent?.action) {
             ACTION_CONNECT -> {
+                session = intent.getStringExtra(XrayBridge.EXTRA_SESSION)
                 val id = intent.getStringExtra(EXTRA_ID).orEmpty()
                 val name = intent.getStringExtra(EXTRA_NAME).orEmpty().ifBlank { "Xray" }
                 val config = intent.getStringExtra(EXTRA_CONFIG).orEmpty()
@@ -57,7 +65,10 @@ class XrayVpnService : VpnService() {
                 startForeground(NOTIF_ID, notification(name, "Connecting…"))
                 lifecycle.execute { bringUp(startId, id, name, config, dns, selectedApps) }
             }
-            ACTION_DISCONNECT -> stop(startId, user = intent.getBooleanExtra(EXTRA_USER, true))
+            ACTION_DISCONNECT -> {
+                if (session == null) session = intent.getStringExtra(XrayBridge.EXTRA_SESSION)
+                stop(startId, user = intent.getBooleanExtra(EXTRA_USER, true))
+            }
             else -> stopSelfResult(startId)
         }
         return START_NOT_STICKY
@@ -148,7 +159,9 @@ class XrayVpnService : VpnService() {
         }, 1, 2, TimeUnit.SECONDS)
 
         monitorTasks += monitor.scheduleWithFixedDelay({
-            val result = runCatching { core.measureDelay(XrayConfig.DELAY_URL) }
+            val result = runCatching {
+                core.measureDelay(XrayConfig.DELAY_URL).also { check(it >= 0) { "timeout" } }
+            }
             publish(startId) {
                 latency = result.getOrDefault(-1L)
                 result.onSuccess {
@@ -195,6 +208,7 @@ class XrayVpnService : VpnService() {
             if (!stopSelfResult(startId)) return@publish
             ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE)
             emit(event, extras)
+            session = null
         }
     }
 
@@ -215,7 +229,8 @@ class XrayVpnService : VpnService() {
 
     private fun emit(event: String, extras: Intent.() -> Unit = {}) {
         sendBroadcast(Intent(XrayBridge.ACTION_EVENT).setPackage(packageName)
-            .putExtra(XrayBridge.EXTRA_EVENT, event).apply(extras))
+            .putExtra(XrayBridge.EXTRA_EVENT, event)
+            .putExtra(XrayBridge.EXTRA_SESSION, session).apply(extras))
     }
 
     private fun openApp(): PendingIntent = PendingIntent.getActivity(
@@ -262,6 +277,7 @@ class XrayVpnService : VpnService() {
         private const val MTU = 1500
         const val ACTION_CONNECT = "com.whitegame.app.XRAY_CONNECT"
         const val ACTION_DISCONNECT = "com.whitegame.app.XRAY_DISCONNECT"
+        const val ACTION_WATCH = "com.whitegame.app.XRAY_WATCH"
         const val EXTRA_ID = "id"
         const val EXTRA_NAME = "name"
         const val EXTRA_CONFIG = "config"
@@ -271,13 +287,17 @@ class XrayVpnService : VpnService() {
         private const val CHANNEL_ID = "whitegame_tunnel"
         private const val NOTIF_ID = 43
 
-        fun connectIntent(ctx: Context, id: String, name: String, config: String, dns: List<String>, selectedApps: Set<String>?): Intent =
+        fun connectIntent(
+            ctx: Context, id: String, name: String, config: String, dns: List<String>, selectedApps: Set<String>?, session: String
+        ): Intent =
             Intent(ctx, XrayVpnService::class.java).setAction(ACTION_CONNECT)
                 .putExtra(EXTRA_ID, id).putExtra(EXTRA_NAME, name).putExtra(EXTRA_CONFIG, config)
+                .putExtra(XrayBridge.EXTRA_SESSION, session)
                 .putStringArrayListExtra(EXTRA_DNS, ArrayList(dns))
                 .apply { selectedApps?.let { putStringArrayListExtra(EXTRA_SELECTED_APPS, ArrayList(it)) } }
 
-        fun disconnectIntent(ctx: Context, user: Boolean): Intent =
+        fun disconnectIntent(ctx: Context, user: Boolean, session: String?): Intent =
             Intent(ctx, XrayVpnService::class.java).setAction(ACTION_DISCONNECT).putExtra(EXTRA_USER, user)
+                .putExtra(XrayBridge.EXTRA_SESSION, session)
     }
 }

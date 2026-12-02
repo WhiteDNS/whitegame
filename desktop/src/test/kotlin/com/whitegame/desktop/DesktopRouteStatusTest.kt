@@ -23,11 +23,18 @@ class DesktopRouteStatusTest {
     @Test
     fun cloudflareObservationIsHiddenWhenOnlySelectedDestinationsAreRouted() {
         val profile = DesktopProfile("profile", "Example", "WireGuard", "", "", ipv4Default = true, ipv6Default = false)
-        val running = DesktopState(phase = DesktopPhase.CONNECTED, activeId = profile.id, profiles = listOf(profile))
+        val running = DesktopState(phase = DesktopPhase.CONNECTED, activeId = profile.id, profiles = listOf(profile),
+            cloudflareIpv4OnTunnel = true)
         assertTrue(running.showsObservedIp)
         assertFalse(running.copy(profiles = listOf(profile.copy(ipv4Default = false))).showsObservedIp)
         assertFalse(running.copy(phase = DesktopPhase.RECONNECTING).showsObservedIp)
         assertFalse(running.copy(activeId = null).showsObservedIp)
+        val hybrid = running.copy(activeConnectionMode = WindowsConnectionMode.TUN_AND_PROXY, proxyPort = 1080,
+            cloudflareIpv4OnTunnel = false, pingProbe = "TLS", latencyHistory = listOf(50.0))
+        assertTrue(hybrid.cloudflareBypassesTunnel)
+        assertTrue(hybrid.showsProxyIp)
+        assertFalse(hybrid.showsObservedIp)
+        assertEquals("Tunnel running", hybrid.connectionLabel)
     }
 
     @Test

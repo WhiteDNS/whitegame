@@ -33,6 +33,7 @@ object XrayConfig {
     const val DELAY_URL = "https://www.gstatic.com/generate_204"
 
     private val SCHEMES = listOf("vless://", "vmess://", "trojan://", "ss://", "hysteria2://", "hy2://")
+    private val NON_PROXY_PROTOCOLS = setOf("direct", "freedom", "block", "blackhole", "dns", "loopback")
 
     /** Private and loopback ranges never go through the proxy. CIDRs, so no geoip.dat needed. */
     private val PRIVATE_CIDRS = listOf(
@@ -202,8 +203,15 @@ object XrayConfig {
         val user = decode(authority.substringBeforeLast('@', ""))
         val hostPort = authority.substringAfterLast('@')
         val (host, port) = if (hostPort.startsWith("[")) {
-            hostPort.substringAfter('[').substringBefore(']') to
-                (hostPort.substringAfter("]:", "").toIntOrNull() ?: defaultPort)
+            val close = hostPort.indexOf(']')
+            if (close < 0) throw ConfigException("The link has no server address")
+            val suffix = hostPort.substring(close + 1)
+            val port = when {
+                suffix.isEmpty() -> defaultPort
+                suffix.startsWith(':') -> suffix.drop(1).toIntOrNull() ?: -1
+                else -> -1
+            }
+            hostPort.substring(1, close) to port
         } else if (hostPort.count { it == ':' } == 1) {
             hostPort.substringBefore(':') to (hostPort.substringAfter(':').toIntOrNull() ?: -1)
         } else {
@@ -245,9 +253,11 @@ object XrayConfig {
     private fun vmess(raw: String): Parsed {
         val body = raw.substringAfter("://")
         // Some clients export vmess in the vless-style URI form instead of base64 JSON.
-        if (body.contains('@') && body.contains('?')) {
+        if ('@' in body.substringBefore('#').substringBefore('?')) {
             val l = link(raw, 443)
-            val settings = server(l.host, l.port).put("id", l.user).put("security", "auto")
+            if (l.user.isBlank()) throw ConfigException("VMess link is missing its address, port or id")
+            val cipher = l.query["encryption"].orEmpty().ifBlank { "auto" }
+            val settings = server(l.host, l.port).put("id", l.user).put("security", cipher)
             return build("vmess", l.name.ifBlank { "VMess " + l.host }, l.host, l.port, settings, l.query, "none")
         }
         val j = JSONObject(b64(body.substringBefore('#')))
@@ -263,9 +273,10 @@ object XrayConfig {
             "host" to j.optString("host"),
             "path" to j.optString("path"),
             "security" to j.optString("tls"),
-            "sni" to j.optString("sni"),
+            "sni" to j.optString("sni").ifBlank { j.optString("host").substringBefore(',').trim() },
             "fp" to j.optString("fp"),
             "alpn" to j.optString("alpn"),
+            "ech" to j.optString("ech").ifBlank { j.optString("echConfigList") },
             "pcs" to j.optString("pcs").ifBlank { j.optString("pinnedPeerCertSha256") },
             "vcn" to j.optString("vcn").ifBlank { j.optString("verifyPeerCertByName") }
         )
@@ -274,7 +285,7 @@ object XrayConfig {
             q["authority"] = j.optString("host")
             q["mode"] = j.optString("type")
         }
-        if (net == "kcp") q["seed"] = j.optString("path")
+        if (net.lowercase() in setOf("kcp", "mkcp")) q["seed"] = j.optString("path")
         val settings = server(host, port).put("id", id).put("security", j.optString("scy").ifBlank { "auto" })
         return build("vmess", j.optString("ps").ifBlank { "VMess $host" }, host, port, settings, q, "none")
     }
@@ -350,6 +361,7 @@ object XrayConfig {
         val name = query["vcn"].orEmpty().ifBlank { query["verifyPeerCertByName"].orEmpty() }
         if (pin.isNotBlank()) put("pinnedPeerCertSha256", pin)
         if (name.isNotBlank()) put("verifyPeerCertByName", name)
+        query["ech"]?.takeIf { it.isNotBlank() }?.let { put("echConfigList", it) }
     }
 
     /** Transport + TLS/REALITY from the query map shared by vless, vmess, trojan and ss. */
@@ -357,8 +369,16 @@ object XrayConfig {
         protocol: String, name: String, host: String, port: Int,
         settings: JSONObject, q: Map<String, String>, defaultSecurity: String
     ): Parsed {
-        val network = q["type"].orEmpty().ifBlank { "tcp" }.let { if (it == "raw") "tcp" else it }
+        val network = when (val type = q["type"].orEmpty().ifBlank { "tcp" }.lowercase()) {
+            "raw" -> "tcp"
+            "websocket" -> "ws"
+            "mkcp" -> "kcp"
+            else -> type
+        }
+        val security = q["security"].orEmpty().ifBlank { defaultSecurity }.lowercase()
+        validateStream(network, security)
         val stream = JSONObject().put("network", network)
+        q.jsonOption("fm")?.let { stream.put("finalmask", it) }
         val hostHeader = q["host"].orEmpty()
         val path = q["path"].orEmpty().ifBlank { "/" }
         when (network) {
@@ -380,27 +400,38 @@ object XrayConfig {
                 stream.put("network", "xhttp")
                 val x = JSONObject().put("path", path).put("host", hostHeader)
                 q["mode"]?.takeIf { it.isNotBlank() }?.let { x.put("mode", it) }
-                q["extra"]?.takeIf { it.isNotBlank() }?.let { runCatching { x.put("extra", JSONObject(it)) } }
+                q.jsonOption("extra")?.let { x.put("extra", it) }
                 stream.put("xhttpSettings", x)
             }
             "grpc" -> stream.put("grpcSettings", JSONObject()
                 .put("serviceName", q["serviceName"].orEmpty())
                 .put("authority", q["authority"].orEmpty())
                 .put("multiMode", q["mode"] == "multi"))
-            "h2", "http" -> {
-                stream.put("network", "h2")
-                stream.put("httpSettings", JSONObject()
-                    .put("path", path)
-                    .put("host", JSONArray(hostHeader.split(',').map { it.trim() }.filter { it.isNotEmpty() })))
+            "kcp" -> {
+                val kcp = JSONObject()
+                for ((key, range) in listOf("mtu" to 21..65535, "tti" to 10..1000)) {
+                    val raw = q[key]?.takeIf { it.isNotBlank() } ?: continue
+                    val value = raw.toIntOrNull()?.takeIf { it in range }
+                        ?: throw ConfigException(tr("Invalid value for Xray option \"%s\"", key))
+                    kcp.put(key, value)
+                }
+                stream.put("kcpSettings", kcp)
+                if (!stream.has("finalmask")) {
+                    val seed = q["seed"].orEmpty()
+                    val header = q["headerType"].orEmpty().lowercase().takeUnless { it == "none" }.orEmpty()
+                    if (seed.isNotBlank() || header.isNotBlank()) {
+                        val udp = JSONArray().put(legacyKcpMask(JSONObject().put("value", seed)))
+                        if (header.isNotBlank()) udp.put(legacyKcpMask(JSONObject().put("header", header)))
+                        stream.put("finalmask", JSONObject().put("udp", udp))
+                    }
+                }
             }
-            "kcp" -> stream.put("kcpSettings", JSONObject())
             else -> throw ConfigException(tr("Transport \"%s\" is not supported", network))
         }
 
-        val security = q["security"].orEmpty().ifBlank { defaultSecurity }.lowercase()
         if (security == "tls" || security == "reality") {
             val sni = q["sni"].orEmpty()
-                .ifBlank { hostHeader.substringBefore(',').trim() }
+                .ifBlank { if (protocol == "trojan" || protocol == "shadowsocks") hostHeader.substringBefore(',').trim() else "" }
                 .ifBlank { if (host.any { it.isLetter() } && !host.contains(':')) host else "" }
             val tls = JSONObject()
             if (sni.isNotBlank()) tls.put("serverName", sni)
@@ -428,16 +459,37 @@ object XrayConfig {
         return Parsed(protocol, name, host, port, stream.getString("network"), if (stream.has("security")) security else "none", outbound)
     }
 
+    private fun validateStream(network: String, security: String) {
+        if (network.lowercase() in setOf("h2", "h3", "http", "quic"))
+            throw ConfigException(tr("Transport \"%s\" is not supported", network))
+        if (security.lowercase() !in setOf("none", "tls", "reality"))
+            throw ConfigException(tr("Unsupported Xray transport security"))
+    }
+
+    private fun Map<String, String>.jsonOption(key: String): JSONObject? =
+        get(key)?.takeIf { it.isNotBlank() }?.let { value ->
+            runCatching { JSONObject(value) }.getOrElse {
+                throw ConfigException(tr("Invalid JSON in Xray option \"%s\"", key))
+            }
+        }
+
+    private fun legacyKcpMask(settings: JSONObject) =
+        JSONObject().put("type", "mkcp-legacy").put("settings", settings)
+
     /** A full Xray config (first proxy outbound wins) or a single outbound object. */
     private fun fromJson(text: String): Parsed {
         val root = JSONObject(text)
         val outbound = root.optJSONArray("outbounds")?.let { arr ->
-            (0 until arr.length()).map { arr.getJSONObject(it) }
-                .firstOrNull { it.optString("protocol") !in setOf("freedom", "blackhole", "dns", "loopback") }
+            (0 until arr.length()).asSequence().mapNotNull(arr::optJSONObject)
+                .firstOrNull { outbound ->
+                    val protocol = outbound.optString("protocol").lowercase()
+                    protocol.isNotBlank() && protocol !in NON_PROXY_PROTOCOLS
+                }
         } ?: root.takeIf { it.has("protocol") }
             ?: throw ConfigException("No proxy outbound in this JSON")
         val protocol = outbound.optString("protocol")
         if (protocol.isBlank()) throw ConfigException("The outbound has no protocol")
+        if (protocol.lowercase() in NON_PROXY_PROTOCOLS) throw ConfigException("No proxy outbound in this JSON")
         val settings = outbound.optJSONObject("settings") ?: JSONObject()
         val first = settings.optJSONArray("vnext")?.optJSONObject(0)
             ?: settings.optJSONArray("servers")?.optJSONObject(0)
@@ -446,6 +498,10 @@ object XrayConfig {
         val port = first.optInt("port", -1)
         if (host.isBlank() || port !in 1..65535) throw ConfigException("The outbound has no server address and port")
         val stream = outbound.optJSONObject("streamSettings")
+        val network = stream?.optString("method").orEmpty()
+            .ifBlank { stream?.optString("network").orEmpty() }.ifBlank { "tcp" }
+        val security = stream?.optString("security").orEmpty().ifBlank { "none" }
+        validateStream(network, security)
         outbound.remove("tag")
         // Older clients may have set this even when they already supplied a pin or a verify name.
         stream?.optJSONObject("tlsSettings")?.keys()?.let { keys ->
@@ -454,11 +510,6 @@ object XrayConfig {
             }
         }
         val name = root.optString("remarks").ifBlank { "$protocol $host" }
-        return Parsed(
-            protocol, name, host, port,
-            stream?.optString("network").orEmpty().ifBlank { "tcp" },
-            stream?.optString("security").orEmpty().ifBlank { "none" },
-            outbound
-        )
+        return Parsed(protocol, name, host, port, network, security, outbound)
     }
 }

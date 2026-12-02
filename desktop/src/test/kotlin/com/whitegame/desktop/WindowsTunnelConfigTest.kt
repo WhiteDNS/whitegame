@@ -32,13 +32,32 @@ class WindowsTunnelConfigTest {
     @Test
     fun xrayServerNameBecomesAnAddressButStaysTheTlsNameAndHost() {
         val link = "vless://00000000-0000-0000-0000-000000000001@vpn.example.com:443?security=tls&type=ws&path=%2F#x"
-        val resolved = withServerAddress(com.whitegame.app.xray.XrayConfig.parse(link), "192.0.2.9").outbound
+        val profile = com.whitegame.app.xray.XrayConfig.parse(link)
+        profile.outbound.getJSONObject("streamSettings").getJSONObject("tlsSettings").remove("serverName")
+        val resolved = withServerAddress(profile, "192.0.2.9").outbound
         val server = resolved.getJSONObject("settings")
         val address = server.optJSONArray("vnext")?.getJSONObject(0)?.getString("address") ?: server.getString("address")
         assertEquals("192.0.2.9", address)
         val stream = resolved.getJSONObject("streamSettings")
         assertEquals("vpn.example.com", stream.getJSONObject("tlsSettings").getString("serverName"))
         assertEquals("vpn.example.com", stream.getJSONObject("wsSettings").getString("host"))
+    }
+
+    @Test
+    fun xrayServerAddressResolutionPreservesInheritedAndLegacyHttpHosts() {
+        val link = "vless://00000000-0000-0000-0000-000000000001@vpn.example.com:443?security=tls&sni=edge.example.com&type=ws#x"
+        val parsed = com.whitegame.app.xray.XrayConfig.parse(link)
+        val automatic = withServerAddress(parsed, "192.0.2.9").outbound.getJSONObject("streamSettings")
+        assertEquals("edge.example.com", automatic.getJSONObject("tlsSettings").getString("serverName"))
+        assertEquals("", automatic.getJSONObject("wsSettings").optString("host"))
+
+        val stream = parsed.outbound.getJSONObject("streamSettings")
+        stream.put("method", "websocket").put("network", "tcp")
+        stream.getJSONObject("tlsSettings").remove("serverName")
+        stream.getJSONObject("wsSettings").put("headers", JSONObject().put("hOsT", "legacy.example.com"))
+        val legacy = withServerAddress(parsed, "192.0.2.9").outbound.getJSONObject("streamSettings")
+        assertEquals("", legacy.getJSONObject("wsSettings").optString("host"))
+        assertEquals("legacy.example.com", legacy.getJSONObject("wsSettings").getJSONObject("headers").getString("hOsT"))
     }
 
     @Test
@@ -93,10 +112,32 @@ class WindowsTunnelConfigTest {
 
     @Test
     fun serviceStatusSurvivesThePipe() {
-        val full = WindowsTunnelStatus(true, "WARP", "Xray tunnel running", 10, 20, 3, "running", "on", false, "xray")
+        val full = WindowsTunnelStatus(true, "Xray", "Xray tunnel running", 10, 20, 3, "running", "on", false, "xray",
+            mode = WindowsConnectionMode.TUN_AND_PROXY, proxyPort = 12345, cloudflareIpv4OnTunnel = false)
         assertEquals(full, windowsTunnelStatus(JSONObject(full.toJson().toString())))
         val empty = WindowsTunnelStatus(false, null, "Disconnected", phase = "stopped")
         assertEquals(empty, windowsTunnelStatus(JSONObject(empty.toJson().toString())))
+        assertEquals(WindowsConnectionMode.TUN, windowsTunnelStatus(JSONObject()).mode)
+    }
+
+    @Test
+    fun proxyModesUseOnlyTheRequestedInbounds() {
+        val profile = com.whitegame.app.xray.XrayConfig.parse(
+            "vless://00000000-0000-0000-0000-000000000001@vpn.example.com:443?security=tls&type=ws&path=%2F#x"
+        )
+        for (mode in WindowsConnectionMode.entries) {
+            val root = JSONObject(windowsXrayConfig(profile, "WGfixture", listOf("1.1.1.1"), listOf("0.0.0.0/0"),
+                false, false, mode = mode, proxyPort = 12345))
+            val inbounds = (0 until root.getJSONArray("inbounds").length()).map(root.getJSONArray("inbounds")::getJSONObject)
+            assertEquals(mode.usesTun, inbounds.any { it.getString("protocol") == "tun" })
+            val proxy = inbounds.firstOrNull { it.getString("protocol") == "socks" }
+            assertEquals(mode != WindowsConnectionMode.TUN, proxy != null)
+            if (proxy != null) {
+                assertEquals("127.0.0.1", proxy.getString("listen"))
+                assertEquals(12345, proxy.getInt("port"))
+                assertEquals(true, proxy.getJSONObject("settings").getBoolean("udp"))
+            }
+        }
     }
 
     private val config = AwgConfig.parse("""

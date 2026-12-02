@@ -45,6 +45,7 @@ internal sealed interface ProbeRoute {
     }
 
     data class Resolver(val ip: String, override val label: String = "DNS $ip") : ProbeRoute
+    data class LocalProxy(val port: Int, override val label: String = "Local proxy") : ProbeRoute
     data class Config(override val label: String, val text: String) : ProbeRoute
 }
 
@@ -176,6 +177,7 @@ internal object DesktopProbes {
                     val route = prepared.route
                     when (route) {
                         ProbeRoute.Current -> RouteProbe.probe(host)
+                        is ProbeRoute.LocalProxy -> RouteProbe.probe(host, socksPort = route.port)
                         is ProbeRoute.Resolver -> {
                             val answer = DnsClient.query(route.ip, host)
                             if (answer == null) RouteProbe.Result(failure = RouteProbe.Failure.DNS)

@@ -35,6 +35,7 @@ internal sealed interface DesktopAction {
     data class Failover(val enabled: Boolean) : DesktopAction
     data class Competitive(val enabled: Boolean) : DesktopAction
     data class TlsFragment(val enabled: Boolean) : DesktopAction
+    data class ConnectionMode(val mode: WindowsConnectionMode) : DesktopAction
     data object ClearLog : DesktopAction
     data class FollowGame(val id: String?) : DesktopAction
     data class SetRelay(val id: String, val address: String) : DesktopAction
@@ -168,6 +169,10 @@ internal data class DesktopState(
     val competitive: Boolean = false,
     /** Splits the TLS ClientHello of Xray configs so SNI filtering cannot read the server name. */
     val tlsFragment: Boolean = true,
+    val connectionMode: WindowsConnectionMode = WindowsConnectionMode.TUN,
+    val activeConnectionMode: WindowsConnectionMode = WindowsConnectionMode.TUN,
+    val proxyPort: Int? = null,
+    val systemProxyApplied: Boolean? = null,
     val log: List<LogEntry> = emptyList(),
     val pingTarget: String = "Cloudflare",
     val pingProbe: String? = null,
@@ -182,7 +187,7 @@ internal data class DesktopState(
     val lanProxy: Boolean = false,
     val lanProxyInfo: ShareInfo? = null,
     val preferredDns: String? = null,
-    val windowsDns: List<String> = emptyList(),
+    val effectiveDns: List<String> = emptyList(),
     val systemDnsSession: Boolean = false,
     val optimizer: DesktopMeasurement? = null,
     val suggestedDns: DesktopMeasurement? = null,
@@ -200,6 +205,8 @@ internal data class DesktopState(
     val networkService: String? = null,
     /** The public IP and country Cloudflare saw for WhiteGame's request. */
     val exit: com.whitegame.app.network.PublicIp.Exit? = null,
+    val proxyExit: com.whitegame.app.network.PublicIp.Exit? = null,
+    val cloudflareIpv4OnTunnel: Boolean? = null,
     /** Whether this network answers DNS queries itself, so no DNS setting can take effect; null until checked. */
     val dnsInterception: com.whitegame.app.network.DnsInterception.Result? = null
 ) {
@@ -213,13 +220,28 @@ internal data class DesktopState(
         }
 
     val connectionLabel: String
-        get() = if (phase == DesktopPhase.CONNECTED && routeCheck != "Responded") "Tunnel running" else phase.label
+        get() = if (phase == DesktopPhase.CONNECTED && (routeCheck != "Responded" || cloudflareBypassesTunnel)) {
+            if (activeConnectionMode.usesTun) "Tunnel running" else "Proxy running"
+        } else phase.label
+
+    private val hasTunnelIpv4: Boolean
+        get() = phase == DesktopPhase.CONNECTED && activeConnectionMode.usesTun &&
+            profiles.any { it.id == activeId && it.ipv4Default }
+
+    val cloudflareBypassesTunnel: Boolean
+        get() = hasTunnelIpv4 && cloudflareIpv4OnTunnel == false
 
     val showsObservedIp: Boolean
-        get() = phase == DesktopPhase.CONNECTED && profiles.any { it.id == activeId && it.ipv4Default }
+        get() = hasTunnelIpv4 && (cloudflareIpv4OnTunnel == true || DesktopPlatform.linux && cloudflareIpv4OnTunnel == null)
 
-    val effectiveDns: List<String>
-        get() = if (DesktopPlatform.linux) dnsAddressList(preferredDns).orEmpty() else windowsDns
+    val showsProxyIp: Boolean
+        get() = phase == DesktopPhase.CONNECTED && proxyPort != null
+
+    fun modeFor(profile: DesktopProfile): WindowsConnectionMode = when {
+        profile.kind != "Xray" -> WindowsConnectionMode.TUN
+        DesktopPlatform.linux -> WindowsConnectionMode.PROXY
+        else -> connectionMode
+    }
 
     val appliedDns: String?
         get() = dnsAddressList(preferredDns)?.takeIf { dnsSelectionMatches(it, effectiveDns) }?.firstOrNull()

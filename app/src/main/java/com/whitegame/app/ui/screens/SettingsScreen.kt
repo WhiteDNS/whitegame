@@ -138,8 +138,8 @@ fun SettingsScreen(vm: ConnectionViewModel = hiltViewModel()) {
                 )
                 Hairline()
                 ToggleRow(
-                    title = "Block traffic while connected",
-                    description = "For full protection, also turn on Always-on VPN in Android settings",
+                    title = "Block unused IP families",
+                    description = "WireGuard and AmneziaWG block unused IPv4 or IPv6 while the tunnel is active.",
                     checked = vm.killSwitch,
                     onCheckedChange = vm::updateKillSwitch
                 )

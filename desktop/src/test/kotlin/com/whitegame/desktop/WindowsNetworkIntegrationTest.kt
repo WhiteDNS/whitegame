@@ -14,6 +14,7 @@ import org.junit.runners.MethodSorters
 import java.io.DataInputStream
 import java.net.InetAddress
 import java.net.InetSocketAddress
+import java.net.Proxy
 import java.net.ServerSocket
 import java.net.Socket
 import java.nio.file.Files
@@ -121,9 +122,11 @@ class WindowsNetworkIntegrationTest {
     }
 
     @Test(timeout = 160_000)
-    fun xrayWintunUsesAuthenticatedOutboundAndRestoresRoutes() = withNetwork { root, client ->
+    fun xrayWintunAndSystemProxyUseAuthenticatedOutboundAndRestoreSettings() = withNetwork { root, client ->
         val target = "198.51.100.23"
         val before = defaultRoutes()
+        val originalProxy = WinInetProxy.read()
+        val systemProxy = WindowsSystemProxy(root.resolve("system-proxy.json"))
         var adapter: String? = null
         SocksEcho(target).use { proxy ->
             val profile = JSONObject().put("protocol", "socks").put("settings", JSONObject()
@@ -131,11 +134,23 @@ class WindowsNetworkIntegrationTest {
                     .put("port", proxy.port).put("users", JSONArray().put(JSONObject()
                         .put("user", proxy.user).put("pass", proxy.password))))))
             AutoCloseable(client::disconnect).use {
-                client.connect("Windows Xray integration", profile.toString(), autoReconnect = false)
+                client.connect("Windows Xray integration", profile.toString(), autoReconnect = false,
+                    mode = WindowsConnectionMode.TUN_AND_PROXY)
                 adapter = tunnelAdapter(root)
-                assertTrue(client.status().connected)
+                val status = client.status()
+                assertTrue(status.connected)
+                assertEquals(true, status.cloudflareIpv4OnTunnel)
+                val port = checkNotNull(status.proxyPort)
                 await("authenticated Xray Wintun echo") { matchesEcho(target, SocksEcho.targetPort) }
-                assertTrue("The proxy must authenticate the TUN connection.", proxy.authenticated.get() > 0)
+                try {
+                    systemProxy.enable(port)
+                    assertEquals(true, systemProxy.restoreUnless(port))
+                    val local = Proxy(Proxy.Type.SOCKS, InetSocketAddress("127.0.0.1", port))
+                    await("authenticated Xray local proxy echo") { matchesEcho(target, SocksEcho.targetPort, local) }
+                } finally {
+                    systemProxy.restoreUnless(null)
+                }
+                assertTrue("Both paths must authenticate with the outbound server.", proxy.authenticated.get() >= 2)
             }
         }
         assertFalse(client.status().connected)
@@ -144,6 +159,7 @@ class WindowsNetworkIntegrationTest {
             "if (!(Get-NetAdapter -Name '$stopped' -IncludeHidden -ErrorAction SilentlyContinue | Where-Object Status -eq 'Up')) { 'inactive' }"
         ))
         assertEquals(before, defaultRoutes())
+        assertTrue("The Windows proxy settings should return to baseline.", WinInetProxy.read().matches(originalProxy))
     }
 
     private fun withNetwork(block: (Path, WindowsTunnels) -> Unit) {
@@ -163,8 +179,8 @@ class WindowsNetworkIntegrationTest {
         Files.readString(root.resolve("windows-network/tunnel/session.json"))
     ).getString("adapter").also { require(it.matches(Regex("WG[0-9a-f]{10}"))) }
 
-    private fun matchesEcho(host: String, port: Int): Boolean = runCatching {
-        Socket().use { socket ->
+    private fun matchesEcho(host: String, port: Int, proxy: Proxy = Proxy.NO_PROXY): Boolean = runCatching {
+        Socket(proxy).use { socket ->
             socket.connect(InetSocketAddress(host, port), 2500)
             socket.soTimeout = 2500
             val sent = ByteArray(48).also { SecureRandom().nextBytes(it) }

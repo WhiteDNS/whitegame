@@ -462,7 +462,12 @@ private fun ConnectPanel(state: DesktopState, shell: ShellState, width: Dp) {
             }
             UiText(listOfNotNull(state.pingProbe, state.routeCheck?.let { tr(it) }).joinToString(" · "),
                 UiType.caption, colors.mutedForeground, translate = false)
-            if (state.showsObservedIp) state.exit?.let { ExitLine(it) }
+            if (state.activeConnectionMode.usesTun) {
+                if (state.cloudflareBypassesTunnel) {
+                    UiText("Windows routes the IPv4 check outside the tunnel.", UiType.small, ui.warning,
+                        align = androidx.compose.ui.text.style.TextAlign.Center)
+                } else if (state.showsObservedIp) state.exit?.let { ExitLine(it, "Public IP via the device route") }
+            } else if (state.showsProxyIp) state.proxyExit?.let { ExitLine(it, "Public IP via the local proxy") }
         } else UiText(state.connectionMessage, UiType.small, colors.mutedForeground, maxLines = 3, align = androidx.compose.ui.text.style.TextAlign.Center)
         Spacer(Modifier.weight(1f))
         if (state.profiles.isEmpty() && !state.recoveryRequired) {
@@ -505,7 +510,7 @@ private fun ConnectPanel(state: DesktopState, shell: ShellState, width: Dp) {
 
 /** The country and public IP observed by Cloudflare. */
 @Composable
-private fun ExitLine(exit: com.whitegame.app.network.PublicIp.Exit) {
+private fun ExitLine(exit: com.whitegame.app.network.PublicIp.Exit, label: String) {
     val code = exit.country?.lowercase()
     val hasFlag = remember(code) { code != null && DesktopUi::class.java.getResource("/flags/$code.png") != null }
     val country = remember(code, Tr.language) {
@@ -516,7 +521,7 @@ private fun ExitLine(exit: com.whitegame.app.network.PublicIp.Exit) {
             .padding(horizontal = 12.dp, vertical = 8.dp),
         horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(3.dp)
     ) {
-        UiText("Public IP seen by Cloudflare", UiType.caption, ui.mutedForeground)
+        UiText(label, UiType.caption, ui.mutedForeground)
         if (country != null) Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             if (hasFlag) Image(painterResource("flags/$code.png"), null,
                 Modifier.size(22.dp, 16.dp).clip(RoundedCornerShape(3.dp)).border(1.dp, ui.border, RoundedCornerShape(3.dp)))
