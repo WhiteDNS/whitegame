@@ -1,8 +1,8 @@
 """Verify two executable paths and TUN cleanup inside a disposable Linux network namespace."""
 
 import concurrent.futures
-import http.server
 import hashlib
+import http.server
 import json
 import os
 import pathlib
@@ -60,15 +60,14 @@ if os.path.samefile("/proc/self/ns/net", "/proc/1/ns/net"):
 package_script = pathlib.Path(__file__).resolve().parents[3] / "package-linux.sh"
 expected_checksum = next(line.split("=", 1)[1] for line in package_script.read_text().splitlines()
                          if line.startswith("xray_sha256="))
-with open(sys.argv[1], "rb") as archive:
-    if hashlib.file_digest(archive, "sha256").hexdigest() != expected_checksum:
-        raise SystemExit("Archive checksum differs from the packaged Xray version.")
-
-
 with tempfile.TemporaryDirectory(prefix="whitegame-xray-") as directory:
     root = pathlib.Path(directory)
+    archive_path = shutil.copyfile(sys.argv[1], root / "xray.zip")
+    with open(archive_path, "rb") as archive:
+        if hashlib.file_digest(archive, "sha256").hexdigest() != expected_checksum:
+            raise SystemExit("Archive checksum differs from the packaged Xray version.")
     subprocess.run(["ip", "link", "set", "lo", "up"], check=True)
-    with zipfile.ZipFile(sys.argv[1]) as archive:
+    with zipfile.ZipFile(archive_path) as archive:
         binary = pathlib.Path(archive.extract("xray", root))
     binary.chmod(0o700)
     selected = root / "selected-app"
@@ -120,7 +119,12 @@ with tempfile.TemporaryDirectory(prefix="whitegame-xray-") as directory:
             ok = all(result.result() for result in concurrent.futures.as_completed(results))
     finally:
         core.terminate()
-        core.wait(timeout=5)
+        try:
+            core.wait(timeout=5)
+        except subprocess.TimeoutExpired:
+            core.kill()
+            core.wait()
+            raise
         for server in servers:
             server.server_close()
     route = subprocess.run(["ip", "route", "get", TARGET], text=True, capture_output=True)
