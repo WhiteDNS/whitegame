@@ -223,9 +223,9 @@ internal class DesktopUi(actions: DesktopActions) {
         if (update.dark != state.dark) WindowsTitleBar.apply(window, update.dark)
         state = update
         tray.render(update)
-        // The taskbar shows the live ping, so it is readable mid-match without switching windows.
+        // Keep the route probe visible without switching back to the main window.
         val title = update.pingStats?.takeIf { update.phase == DesktopPhase.CONNECTED }
-            ?.let { tr("WhiteGame · %s", it.summary()) } ?: tr("WhiteGame")
+            ?.let { "WhiteGame · ${tr("Route probe · %s", it.summary())}" } ?: tr("WhiteGame")
         if (window.title != title) window.title = title
     }
 
@@ -460,7 +460,7 @@ private fun ConnectPanel(state: DesktopState, shell: ShellState, width: Dp) {
                 UiText(measurementValue(state.latencyHistory.lastOrNull(), "").trim().ifEmpty { "—" }, UiType.readout, translate = false)
                 UiText("ms", UiType.body, colors.mutedForeground, Modifier.padding(bottom = 6.dp), translate = false)
             }
-            UiText(listOfNotNull(state.pingProbe, state.routeCheck?.let { tr(it) }).joinToString(" · "),
+            UiText(listOfNotNull(state.pingProbe?.let { tr("Route probe · %s", it) }, state.routeCheck?.let { tr(it) }).joinToString(" · "),
                 UiType.caption, colors.mutedForeground, translate = false)
             if (state.activeConnectionMode.usesTun) {
                 if (state.cloudflareBypassesTunnel) {

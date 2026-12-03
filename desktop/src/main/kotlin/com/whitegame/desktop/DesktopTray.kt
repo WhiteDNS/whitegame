@@ -73,12 +73,11 @@ internal class DesktopTray(private val actions: DesktopActions, private val open
                 })
             }
         }
-        // The tooltip doubles as a glanceable status line, ping included while connected.
         tray.toolTip = listOfNotNull(
             "WhiteGame",
             tr(update.connectionLabel),
             selected?.name?.takeIf { live },
-            update.pingStats?.takeIf { update.phase == DesktopPhase.CONNECTED }?.let { tr("%s ms", it.ms) }
+            update.pingStats?.takeIf { update.phase == DesktopPhase.CONNECTED }?.let { tr("Route probe · %s", tr("%s ms", it.ms)) }
         ).joinToString(" · ")
     }
 

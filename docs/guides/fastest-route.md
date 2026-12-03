@@ -15,7 +15,7 @@ feels laggy.
 To compare **tunnels**, use the game route comparison below, or load a
 subscription in **Tunnels** and press **Rank by ping**.
 
-## Measure your game, not a generic server
+## Compare routes to publisher endpoints
 
 1. Open **Network › Games** and press **Scan device** (Android) or **Scan for
    games** (desktop). Installed games from the 365-title catalog appear under
@@ -23,9 +23,10 @@ subscription in **Tunnels** and press **Rank by ping**.
 2. Open a game and compare routes. WhiteGame measures HTTPS delay to the game's
    publisher endpoints through each DNS and saved tunnel. This estimates
    connection setup to the game's services; it is not in-match UDP ping.
-3. Press **Follow in match**. The live ping on **Connect** and in the Android
-   notification now samples that game's servers through the tunnel every
-   2 seconds.
+3. On desktop, press **Use for probe** to set the live route probe to a catalog
+   endpoint. The connection panel shows its protocol and address. On Android,
+   press **Follow in match** to sample a catalog endpoint in **Connect** and in
+   the VPN notification.
 
 <img src="../images/desktop-games.png" width="720" alt="Desktop games page comparing routes">
 

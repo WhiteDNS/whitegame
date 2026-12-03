@@ -472,7 +472,7 @@ internal class DesktopController(
         update { copy(shareAdapters = adapters) }
     }
 
-    /** The game the live ping follows, from the catalog; Cloudflare until one is picked. */
+    /** The catalog hosts for the live connection probe, with Cloudflare as the default. */
     private fun pingTarget(): PingTarget {
         val game = allGames.firstOrNull { it.id == store.string("pingTargetGame") && it.hosts.isNotEmpty() }
         return game?.let { PingTarget(it.title, it.hosts) } ?: PingTarget.DEFAULT

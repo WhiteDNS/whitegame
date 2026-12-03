@@ -72,7 +72,7 @@ internal fun StatusPage(page: PageContext) {
         val tiles: List<@Composable RowScope.() -> Unit> = listOf(
             { StatTile("State", state.connectionLabel, Modifier.weight(1f), phaseColor(state.phase)) },
             { StatTile("Tunnel", active?.name ?: "—", Modifier.weight(1f), data = true) },
-            { StatTile("Latency", if (state.phase == DesktopPhase.CONNECTED) metric(samples.lastOrNull(), "ms") else "—", Modifier.weight(1f), data = true) },
+            { StatTile("Probe latency", if (state.phase == DesktopPhase.CONNECTED) metric(samples.lastOrNull(), "ms") else "—", Modifier.weight(1f), data = true) },
             { StatTile("Uptime", if (state.connectionSince == null) "—" else uptime(state.connectionSince, now), Modifier.weight(1f), data = true) },
         )
         // Four across needs about 160 dp a tile; below that two rows of two keep the values whole.
@@ -84,7 +84,7 @@ internal fun StatusPage(page: PageContext) {
         }
     }
     Card {
-        CardHeader("Live", if (state.phase != DesktopPhase.CONNECTED) "No events yet. Connect to populate this." else
+        CardHeader("Live route probe", if (state.phase != DesktopPhase.CONNECTED) "No events yet. Connect to populate this." else
             listOfNotNull(
                 state.pingProbe ?: tr(state.pingTarget),
                 state.routeCheck?.let { tr(it) },
@@ -93,7 +93,7 @@ internal fun StatusPage(page: PageContext) {
             ).joinToString(" · "))
         Sparkline(samples, Modifier.fillMaxWidth().height(110.dp))
         UiText(
-            if (measured.isEmpty()) tr("Latency") else tr("MIN %s · AVG %s · MAX %s",
+            if (measured.isEmpty()) tr("Probe latency") else tr("MIN %s · AVG %s · MAX %s",
                 metric(measured.minOrNull(), "ms"), metric(measured.average(), "ms"), metric(measured.maxOrNull(), "ms")),
             UiType.caption, ui.mutedForeground, translate = false
         )
@@ -510,7 +510,7 @@ internal fun GamesPage(page: PageContext) {
     }
     Card {
         CardHeader("Game results", "HTTPS connection time to publisher endpoints")
-        if (state.gameTests.isEmpty()) Notice("Choose Test latency or Compare routes on a game to see its results.")
+        if (state.gameTests.isEmpty()) Notice("Choose Test HTTPS or Compare routes on a game to see its results.")
         state.gameTests.forEach { MeasurementCard(it, page, latencyLabel = "HTTPS delay") }
     }
     Card {
@@ -534,9 +534,9 @@ private fun GameRow(game: DesktopGame, page: PageContext) {
     val actions: @Composable RowScope.() -> Unit = {
         if (game.canTest) {
             val following = page.state.pingTarget == game.title
-            UiButton(if (following) "Following" else "Follow in match", { page.dispatch(DesktopAction.FollowGame(game.id)) },
+            UiButton(if (following) "Probe target" else "Use for probe", { page.dispatch(DesktopAction.FollowGame(game.id)) },
                 enabled = !following, size = ButtonSize.Small, kind = if (following) ButtonKind.Secondary else ButtonKind.Ghost)
-            UiButton("Test latency", { page.dispatch(DesktopAction.TestGame(game.id)) }, enabled = page.idle, size = ButtonSize.Small)
+            UiButton("Test HTTPS", { page.dispatch(DesktopAction.TestGame(game.id)) }, enabled = page.idle, size = ButtonSize.Small)
             UiButton("Compare routes", { page.dispatch(DesktopAction.CompareGame(game.id)) }, enabled = page.idle, size = ButtonSize.Small)
             if (game.custom) UiButton("Remove", { page.dispatch(DesktopAction.RemoveGame(game.id)) }, size = ButtonSize.Small, kind = ButtonKind.Ghost)
         } else UiText("Not in the catalog · add it under Add your own game", UiType.caption, ui.mutedForeground)

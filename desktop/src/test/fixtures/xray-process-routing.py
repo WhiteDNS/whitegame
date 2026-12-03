@@ -266,7 +266,7 @@ def relay(binary, root, outbound):
         try:
             with socket.create_connection(("127.0.0.1", port), timeout=0.5):
                 return True
-        except ConnectionRefusedError:
+        except (ConnectionRefusedError, TimeoutError):
             return False
 
     with subprocess.Popen([binary, "run", "-config", config]) as worker:

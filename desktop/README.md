@@ -66,8 +66,8 @@ public IP, and restore system DNS. [DNS guide](../docs/guides/dns.md)
 
 **Network › Games.** Finds installed Steam titles and, on Windows, Epic Games and
 registered apps that match the catalog. Compares HTTPS delay to each game's
-publisher endpoints across routes, and **Follow in match** points live ping at
-that game. [Route guide](../docs/guides/fastest-route.md)
+publisher endpoints across routes. **Use for probe** selects a catalog endpoint
+for the live TCP or TLS route probe. [Route guide](../docs/guides/fastest-route.md)
 
 **Settings.** Connection behaviour (switch on timeout, competitive mode,
 auto-reconnect, kill switch, split by `AllowedIPs`), DNS override, **Share with

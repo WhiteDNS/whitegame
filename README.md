@@ -28,7 +28,7 @@ the games you play, then keeps the connection healthy while you are in a match.
 | Feature | What it does |
 | --- | --- |
 | **Three engines, one app** | WireGuard, AmneziaWG (junk packets, header obfuscation and I1–I5 signature packets) and Xray (VLESS, VMess, Trojan, Shadowsocks). Import a `.conf` file, a `wireguard://` link or a subscription URL; export any WireGuard profile as a file or QR code. |
-| **Live ping that follows your game** | Pick a game with **Follow in match** and the live ping samples that game's servers through the tunnel every 2 seconds, in the app and in the notification. |
+| **Live route probe** | Choose a catalog endpoint with **Use for probe** on desktop or **Follow in match** on Android. The app shows the latest probe result. Android also shows it in the VPN notification. |
 | **Automatic failover** | **Switch on timeout** moves to the next fastest saved tunnel (or the other relay path) the moment the current one stops answering. **Reconnect automatically** retries stale handshakes. |
 | **Competitive mode** | Only your games use the tunnel, with faster drop detection and a 15 s keepalive. Everything else stays on your normal connection. |
 | **DNS scanner** | Tests a 500-resolver list with real DNS queries, ranks them by latency, jitter and loss, and applies a primary and secondary pair in one tap. Shows your public IP for DNS services that need it registered. |
