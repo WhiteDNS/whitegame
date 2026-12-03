@@ -13,6 +13,7 @@ import com.whitegame.app.network.GameComparison
 import com.whitegame.app.network.NetworkProber
 import com.whitegame.app.network.ProbeStats
 import com.whitegame.app.network.RouteProbe
+import com.whitegame.app.network.UdpRouteProbe
 import com.whitegame.app.xray.XrayConfig
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -46,16 +47,29 @@ internal sealed interface ProbeRoute {
 
     data class Resolver(val ip: String, override val label: String = "DNS $ip") : ProbeRoute
     data class LocalProxy(val port: Int, override val label: String = "Local proxy") : ProbeRoute
-    data class Config(override val label: String, val text: String) : ProbeRoute
+    data class Config(override val label: String, val text: String, val profileId: String? = null) : ProbeRoute
 }
 
-internal data class GameRouteTest(val label: String, val stats: ProbeStats, val error: String? = null)
+internal data class GameRouteTest(
+    val label: String, val stats: ProbeStats, val error: String? = null,
+    val profileId: String? = null, val udp: UdpRouteProbe.Result? = null
+) {
+    val canApply: Boolean get() = stats.successful >= 2 && (udp?.stats?.successful ?: 0) >= 6
+}
 
-internal data class GameTest(val host: String, val checked: Int, val routes: List<GameRouteTest>) {
+internal data class GameTest(val host: String, val checked: Int, val routes: List<GameRouteTest>, val udpEndpoint: String? = null) {
     val recommendedRoute: String?
         get() = routes.filter { it.stats.latencyMs != null }
             .minByOrNull { DnsData.distanceScore(it.stats.latencyMs, it.stats.lossPct, it.stats.jitterMs) }
             ?.label
+
+    fun gameRoutes(): List<GameRouteTest> = routes.filter(GameRouteTest::canApply).sortedWith(
+        compareBy<GameRouteTest> { it.udp!!.lossPercent }
+            .thenBy { it.udp!!.p95Ms ?: Long.MAX_VALUE }
+            .thenBy { it.udp!!.jitterMs ?: Long.MAX_VALUE }
+            .thenBy { it.udp!!.medianMs ?: Long.MAX_VALUE }
+            .thenBy { it.profileId != null }
+    )
 }
 
 internal object DesktopProbes {
@@ -125,6 +139,8 @@ internal object DesktopProbes {
     suspend fun game(
         hosts: List<String>,
         routes: List<ProbeRoute> = listOf(ProbeRoute.Current),
+        udpTarget: InetSocketAddress? = null,
+        fragment: Boolean = false,
         onProgress: (GameTest) -> Unit = {}
     ): GameTest {
         val targets = hosts.map(String::trim).filter(String::isNotEmpty).distinct().take(4)
@@ -139,7 +155,7 @@ internal object DesktopProbes {
             }
         }
         val proxies = prepared.mapIndexedNotNull { index, route -> route.outbound?.let { index to it } }
-        if (proxies.isEmpty()) return measureGame(targets, prepared, emptyMap(), onProgress)
+        if (proxies.isEmpty()) return measureGame(targets, prepared, emptyMap(), udpTarget, onProgress)
 
         return try {
             val engine = try {
@@ -149,13 +165,14 @@ internal object DesktopProbes {
             }
             val ports = withContext(Dispatchers.IO) { allocatePorts(proxies.size) }
             val assignments = proxies.mapIndexed { index, (route, _) -> route to ports[index] }.toMap()
-            val config = gameSocksConfig(proxies.mapIndexed { index, (_, parsed) -> ports[index] to parsed }, targets)
-            withSocks(engine, config, ports) { measureGame(targets, prepared, assignments, onProgress) }
+            val config = gameSocksConfig(proxies.mapIndexed { index, (_, parsed) -> ports[index] to parsed }, targets, udpTarget)
+                .let { if (fragment) XrayConfig.withTlsFragment(it) else it }
+            withSocks(engine, config, ports) { measureGame(targets, prepared, assignments, udpTarget, onProgress) }
         } catch (e: XrayStartupException) {
             val withoutProxy = prepared.map {
                 if (it.outbound == null) it else it.copy(error = e.message)
             }
-            measureGame(targets, withoutProxy, emptyMap(), onProgress)
+            measureGame(targets, withoutProxy, emptyMap(), udpTarget, onProgress)
         }
     }
 
@@ -169,6 +186,7 @@ internal object DesktopProbes {
         targets: List<String>,
         routes: List<PreparedRoute>,
         proxyPorts: Map<Int, Int>,
+        udpTarget: InetSocketAddress?,
         onProgress: (GameTest) -> Unit
     ): GameTest {
         suspend fun sample(host: String) = withContext(Dispatchers.IO) {
@@ -196,7 +214,7 @@ internal object DesktopProbes {
             val measurements = samples.map { it[index] }
             val stats = ProbeStats.from(measurements.map { it.ms })
             val lastFailure = measurements.last().failure?.label.takeIf { stats.successful == 0 }
-            GameRouteTest(route.route.label, stats, route.error ?: lastFailure)
+            GameRouteTest(route.route.label, stats, route.error ?: lastFailure, (route.route as? ProbeRoute.Config)?.profileId)
         })
         onProgress(report())
         repeat(GAME_ROUTE_SAMPLES - 1) {
@@ -204,7 +222,38 @@ internal object DesktopProbes {
             samples += sample(selected.host)
             onProgress(report())
         }
-        return report()
+        val https = report()
+        if (udpTarget == null) return https
+        val measured = withContext(Dispatchers.IO) {
+            routes.mapIndexed { index, route ->
+                async {
+                    val reading = https.routes[index]
+                    val port = proxyPorts[index]
+                    if (reading.stats.successful < 2 || (port == null && route.route != ProbeRoute.Current)) return@async reading
+                    val udp = try { UdpRouteProbe.measure(udpTarget, port) } catch (_: IOException) { null }
+                    reading.copy(udp = udp)
+                }
+            }.awaitAll()
+        }
+        val endpoint = "${udpTarget.address.hostAddress}:${udpTarget.port}"
+        return https.copy(routes = measured, udpEndpoint = endpoint)
+    }
+
+    suspend fun gameUdpTarget(): InetSocketAddress? = withContext(Dispatchers.IO) {
+        val addresses = try { InetAddress.getAllByName("stun.cloudflare.com") } catch (_: IOException) { return@withContext null }
+        addresses.firstOrNull { it is java.net.Inet4Address && !it.isAnyLocalAddress && !it.isLoopbackAddress &&
+            !it.isLinkLocalAddress && !it.isSiteLocalAddress && !it.isMulticastAddress }?.let { InetSocketAddress(it, 3478) }
+    }
+
+    suspend fun verifyGameRoute(host: String, target: InetSocketAddress): UdpRouteProbe.Result? = withContext(Dispatchers.IO) {
+        val https = async {
+            val addresses = runCatching { InetAddress.getAllByName(host).filterIsInstance<java.net.Inet4Address>() }.getOrDefault(emptyList())
+            val ips = addresses.mapNotNull { it.hostAddress }
+            List(GAME_ROUTE_SAMPLES) { RouteProbe.probe(host, ips = ips).ms }.count { it != null } >= 2
+        }
+        val udp = async { try { UdpRouteProbe.measure(target) } catch (_: IOException) { null } }
+        val result = udp.await()
+        if (https.await() && (result?.stats?.successful ?: 0) >= 6) result else null
     }
 
     suspend fun rankSubscription(
@@ -278,7 +327,7 @@ internal object DesktopProbes {
         return withSocks(engine, XrayConfig.speedSocksConfig(port, parsed), listOf(port)) { test(port) }
     }
 
-    private fun gameSocksConfig(proxies: List<Pair<Int, XrayConfig.Parsed>>, hosts: List<String>): String {
+    internal fun gameSocksConfig(proxies: List<Pair<Int, XrayConfig.Parsed>>, hosts: List<String>, udpTarget: InetSocketAddress? = null): String {
         val json = JSONObject(XrayConfig.socksConfig(proxies))
         val original = json.getJSONArray("outbounds")
         val outbounds = JSONArray().put(JSONObject().put("tag", "block").put("protocol", "blackhole"))
@@ -288,6 +337,15 @@ internal object DesktopProbes {
         for (i in 0 until rules.length()) {
             rules.getJSONObject(i).put("domain", JSONArray(hosts.map { "full:$it" }))
                 .put("network", "tcp").put("port", 443)
+        }
+        if (udpTarget != null) {
+            val inbounds = json.getJSONArray("inbounds")
+            for (i in 0 until inbounds.length()) {
+                inbounds.getJSONObject(i).getJSONObject("settings").put("udp", true)
+                rules.put(JSONObject().put("type", "field").put("inboundTag", JSONArray().put("in$i"))
+                    .put("ip", JSONArray().put(udpTarget.address.hostAddress)).put("port", udpTarget.port)
+                    .put("network", "udp").put("outboundTag", "proxy$i"))
+            }
         }
         return json.toString()
     }

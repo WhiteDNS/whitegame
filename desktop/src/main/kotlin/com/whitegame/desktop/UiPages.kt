@@ -6,6 +6,8 @@ import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsHoveredAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -515,6 +517,7 @@ internal fun GamesPage(page: PageContext) {
     Card {
         CardHeader("Game results", "HTTPS connection time to publisher endpoints")
         if (state.gameTests.isEmpty()) Notice("Choose Test HTTPS or Compare routes on a game to see its results.")
+        state.gameRouteStatus?.let { Notice(it, translate = false) }
         state.gameTests.forEach { MeasurementCard(it, page, latencyLabel = "HTTPS delay") }
     }
     key(state.activeId, state.phase, state.connectionSince, state.activePath, state.proxyPort) {
@@ -577,6 +580,7 @@ private fun UdpRouteCard(proxyPort: Int?, mode: WindowsConnectionMode?, dialogs:
 }
 
 @Composable
+@OptIn(ExperimentalLayoutApi::class)
 private fun GameRow(game: DesktopGame, page: PageContext) {
     val title: @Composable (Modifier) -> Unit = { modifier ->
         Column(modifier, verticalArrangement = Arrangement.spacedBy(2.dp)) {
@@ -587,8 +591,10 @@ private fun GameRow(game: DesktopGame, page: PageContext) {
             if (game.detail.isNotBlank()) UiText(game.detail, UiType.caption, ui.mutedForeground, maxLines = 1)
         }
     }
-    val actions: @Composable RowScope.() -> Unit = {
+    val actions: @Composable () -> Unit = {
         if (game.canTest) {
+            UiButton("Find and apply route", { page.dispatch(DesktopAction.FindGameRoute(game.id)) },
+                enabled = page.canTestProfiles && !page.state.recoveryRequired, size = ButtonSize.Small)
             val following = page.state.pingTarget == game.title
             UiButton(if (following) "Probe target" else "Use for probe", { page.dispatch(DesktopAction.FollowGame(game.id)) },
                 enabled = !following, size = ButtonSize.Small, kind = if (following) ButtonKind.Secondary else ButtonKind.Ghost)
@@ -597,14 +603,14 @@ private fun GameRow(game: DesktopGame, page: PageContext) {
             if (game.custom) UiButton("Remove", { page.dispatch(DesktopAction.RemoveGame(game.id)) }, size = ButtonSize.Small, kind = ButtonKind.Ghost)
         } else UiText("Not in the catalog · add it under Add your own game", UiType.caption, ui.mutedForeground)
     }
-    // The buttons need about 420 dp; in a narrower list they go under the title instead of crushing it.
+    // The controls wrap below the game title when there is not enough space beside it.
     BoxWithConstraints(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 10.dp)) {
-        if (maxWidth < 640.dp) Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        if (maxWidth < 800.dp) Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
             title(Modifier.fillMaxWidth())
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically, content = actions)
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) { actions() }
         } else Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             title(Modifier.weight(1f))
-            actions()
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) { actions() }
         }
     }
     Divider()

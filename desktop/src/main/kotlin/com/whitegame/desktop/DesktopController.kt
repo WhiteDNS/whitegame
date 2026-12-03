@@ -229,6 +229,7 @@ internal class DesktopController(
                 DesktopAction.DiscoverGames -> run("Scanning this PC for games…") { discoverGames() }
                 is DesktopAction.TestGame -> run("Measuring game HTTPS…") { testGame(action.id, false) }
                 is DesktopAction.CompareGame -> run("Measuring game routes…") { testGame(action.id, true) }
+                is DesktopAction.FindGameRoute -> run("Finding a game route…") { findGameRoute(action.id) }
                 is DesktopAction.AddGame -> run("Adding game…") {
                     val game = WindowsCatalog.customGame(action.name, action.address)
                     customGames = listOf(game) + customGames.filterNot { it.id == game.id }
@@ -882,7 +883,7 @@ internal class DesktopController(
                 if (!state.phase.isLive) state.profiles.take(4).forEach { add(ProbeRoute.Config(it.name, it.config)) }
             }
         }
-        update { copy(gameTests = emptyList()) }
+        update { copy(gameTests = emptyList(), gameRouteStatus = null) }
         val result = try {
             DesktopProbes.game(game.hosts, routes) { measured -> presentGameTests(game, measured, measuring = true) }
         } catch (e: CancellationException) {
@@ -892,6 +893,80 @@ internal class DesktopController(
         presentGameTests(game, result)
         val message = result.recommendedRoute?.let { tr("Best measured route · %s", it) } ?: tr("No game endpoint answered.")
         notice(if (compare && state.phase.isLive) tr("%s. Disconnect the tunnel to compare saved profiles.", message) else message)
+    }
+
+    private suspend fun findGameRoute(id: String) {
+        val game = allGames.firstOrNull { it.id == id } ?: return
+        require(!state.phase.isLive && state.phase != DesktopPhase.DISCONNECTING && !state.recoveryRequired) {
+            "Disconnect the tunnel before finding a game route."
+        }
+        val profiles = state.profiles.filter {
+            it.ipv4Default && state.modeFor(it).usesTun && it.id !in state.relays &&
+                (it.kind == "Xray" || it.kind == "WireGuard")
+        }.sortedBy { it.id != state.selectedId }.take(4)
+        require(profiles.isNotEmpty()) { "Add an IPv4 TUN profile to find a game route." }
+        update { copy(gameTests = emptyList(), gameRouteStatus = null) }
+        val target = DesktopProbes.gameUdpTarget() ?: error("Could not resolve the UDP test server.")
+        val routes = profiles.map { ProbeRoute.Config(it.name, tunedConfig(it), it.id) }
+        val report = DesktopProbes.game(game.hosts, routes, udpTarget = target, fragment = state.tlsFragment)
+        presentGameTests(game, report)
+
+        fun result(message: String) {
+            update { copy(gameRouteStatus = message) }
+            notice(message)
+        }
+
+        val best = report.gameRoutes().firstOrNull()
+        if (best == null) {
+            result(tr("No route passed both the publisher HTTPS and UDP tests."))
+            return
+        }
+        if (best.profileId == null) {
+            result(tr("Kept the current route · %s", game.title))
+            return
+        }
+        val profile = profiles.first { it.id == best.profileId }
+        val current = report.routes.first()
+        val baseline = current.udp?.seenAddresses.orEmpty()
+        val expected = best.udp?.seenAddresses.orEmpty()
+
+        require(!state.phase.isLive && state.phase != DesktopPhase.DISCONNECTING && !state.recoveryRequired) {
+            "Disconnect the tunnel before finding a game route."
+        }
+        applyingNetwork = true
+        progress(tr("Verifying the route through %s…", profile.name))
+        try {
+            connectOnce(profile, null, state.preferredDns)
+            val verified = DesktopProbes.verifyGameRoute(report.host, target)
+            refreshSession()
+            val usedBaseline = baseline.intersect(expected).isEmpty() &&
+                baseline.intersect(verified?.seenAddresses.orEmpty()).isNotEmpty()
+            val stillBetter = report.copy(routes = listOf(current, best.copy(udp = verified)))
+                .gameRoutes().firstOrNull()?.profileId == profile.id
+            check(stillBetter && !usedBaseline && state.phase == DesktopPhase.CONNECTED &&
+                (DesktopPlatform.linux || state.cloudflareIpv4OnTunnel == true)) {
+                "The selected tunnel failed verification after connecting."
+            }
+        } catch (failure: Exception) {
+            withContext(NonCancellable) {
+                try {
+                    withContext(Dispatchers.IO) { tunnels.disconnect() }
+                } finally {
+                    refreshSession()
+                }
+            }
+            result(tr(failure.message ?: "The selected tunnel failed verification after connecting."))
+            if (failure is CancellationException) throw failure
+            return
+        }
+        store.put("selectedId" to profile.id, "pingTargetGame" to game.id)
+        pingWindow.clear()
+        update {
+            copy(selectedId = profile.id, endpointTests = emptyList(), pingTarget = pingTarget().name,
+                pingProbe = null, pingStats = null, latencyHistory = emptyList())
+        }
+        endpointProfile = null
+        result(tr("Applied and verified · %s", profile.name))
     }
 
     private fun presentGameTests(game: WindowsGame, result: GameTest, measuring: Boolean = false) = update {
@@ -904,6 +979,11 @@ internal class DesktopController(
             val detail = buildString {
                 append(tr("%s · %s of %s probes responded", game.title, route.stats.successful, route.stats.attempts))
                 if (!measuring && route.error != null) append("\n${route.error}")
+                route.udp?.let {
+                    append("\n")
+                    append(tr("UDP to %s · %s of %s responses · p95 %s · jitter %s", result.udpEndpoint, it.stats.successful, it.stats.attempts,
+                        measurementValue(it.p95Ms?.toDouble(), "ms"), measurementValue(it.jitterMs?.toDouble(), "ms")))
+                }
             }
             DesktopMeasurement("game-$index", route.label, result.host, "HTTPS", route.stats.latencyMs?.toDouble(),
                 route.stats.jitterMs?.toDouble(), route.stats.lossPct?.toDouble(),

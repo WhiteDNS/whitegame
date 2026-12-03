@@ -52,6 +52,7 @@ internal sealed interface DesktopAction {
     data object DiscoverGames : DesktopAction
     data class TestGame(val id: String) : DesktopAction
     data class CompareGame(val id: String) : DesktopAction
+    data class FindGameRoute(val id: String) : DesktopAction
     data class UpdateCatalog(val url: String) : DesktopAction
     data object RemoveNetworkService : DesktopAction
     data class AddGame(val name: String, val address: String) : DesktopAction
@@ -196,6 +197,7 @@ internal data class DesktopState(
     val games: List<DesktopGame> = emptyList(),
     val gamesScanned: Boolean = false,
     val gameTests: List<DesktopMeasurement> = emptyList(),
+    val gameRouteStatus: String? = null,
     val endpointTests: List<DesktopMeasurement> = emptyList(),
     val subscription: List<DesktopMeasurement> = emptyList(),
     val subscriptionUrl: String = "",

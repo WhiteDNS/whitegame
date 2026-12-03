@@ -30,6 +30,8 @@ subscription in **Tunnels** and press **Rank by ping**.
 
 <img src="../images/desktop-games.png" width="720" alt="Desktop games page comparing routes">
 
+On desktop, **Find and apply route** checks the device's current route and up to four saved IPv4 TUN profiles. It first checks a shared publisher HTTPS endpoint and then measures UDP replies from `stun.cloudflare.com:3478`. Among routes that pass both checks, it ranks lower UDP loss, p95 latency and jitter first. The app retests a selected tunnel after applying it and disconnects it if verification fails. It supports Xray in a TUN mode on Windows and eligible standard WireGuard profiles on Windows and Linux. The selected profile applies its saved traffic scope. These tests measure publisher reachability and a separate UDP destination. Match latency depends on the actual game server. [Cloudflare STUN documentation](https://developers.cloudflare.com/realtime/turn/)
+
 ## Test a controlled UDP route
 
 In **Network › Games › UDP route test**, enter the numeric IP address and port of a STUN server you control, then choose **Test device route**. Use `IP:port` for IPv4 and `[IP]:port` for IPv6. When a desktop local Xray proxy is active, **Test local proxy** checks the same endpoint over SOCKS5. On Android the device test uses WhiteGame's app route, which can differ from the game's route when app-specific VPN rules are active. Use **Copy UDP report** to share the sample count and statistics. The report omits both the target IP and the IP observed by STUN.
