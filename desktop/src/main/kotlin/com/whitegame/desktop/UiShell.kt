@@ -225,7 +225,7 @@ internal class DesktopUi(actions: DesktopActions) {
         tray.render(update)
         // Keep the route probe visible without switching back to the main window.
         val title = update.pingStats?.takeIf { update.phase == DesktopPhase.CONNECTED }
-            ?.let { "WhiteGame · ${tr("Route probe · %s", it.summary())}" } ?: tr("WhiteGame")
+            ?.let { tr("WhiteGame · %s", tr("Route probe · %s", it.summary())) } ?: tr("WhiteGame")
         if (window.title != title) window.title = title
     }
 
