@@ -24,6 +24,10 @@ on:
         type: choice
         options: [patch, minor, major]
         default: patch
+      windows_process_probe:
+        description: Run the experimental Xray process routing probe on a non-release branch
+        type: boolean
+        default: false
 
 # Least privilege by default; the release job widens it to contents: write.
 permissions:
@@ -171,6 +175,14 @@ jobs:
         run: |
           $manifestFile = Join-Path $env:RUNNER_TEMP 'whitegame-package.json'
           ./desktop/windows-integration.ps1 -PackageManifest $manifestFile
+      - uses: actions/setup-python@v5
+        if: inputs.windows_process_probe && github.ref != 'refs/heads/main'
+        with:
+          python-version: '3.12'
+      - name: Probe Xray game and launcher routing
+        if: inputs.windows_process_probe && github.ref != 'refs/heads/main'
+        shell: pwsh
+        run: python desktop/src/test/fixtures/xray-process-routing.py desktop/build/native/Xray-windows-64.zip
       - uses: actions/upload-artifact@v4
         with:
           name: whitegame-windows-x64
