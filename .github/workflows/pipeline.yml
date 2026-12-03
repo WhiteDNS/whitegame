@@ -39,7 +39,7 @@ permissions:
 
 # Runs on main queue instead of overlapping, so two pushes never claim the same version.
 concurrency:
-  group: pipeline-${{ github.ref }}
+  group: pipeline-${{ github.ref }}${{ inputs.linux_scope_probe && '-linux-scope' || '' }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
