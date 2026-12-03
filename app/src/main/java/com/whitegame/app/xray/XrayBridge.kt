@@ -18,6 +18,7 @@ import com.whitegame.app.connection.TunnelBus
 import com.whitegame.app.connection.TunnelStats
 import com.whitegame.app.i18n.tr
 import com.whitegame.app.network.RouteProbe
+import com.whitegame.app.network.PublicIp
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
@@ -52,6 +53,9 @@ object XrayBridge {
     const val EXTRA_TX = "tx"
     const val EXTRA_HANDSHAKE = "handshake"
     const val EXTRA_LATENCY = "latency"
+    const val EXTRA_PROBE_HOST = "probe_host"
+    const val EXTRA_EXIT_IP = "exit_ip"
+    const val EXTRA_EXIT_COUNTRY = "exit_country"
     const val EXTRA_DNS_SERVERS = "dns_servers"
 
     /** The bundled core targets Android 7.0+. */
@@ -62,6 +66,10 @@ object XrayBridge {
     @Volatile var isRunning = false
         private set
     @Volatile var latencyMs: Long? = null
+        private set
+    var probeHost: String? = null
+        private set
+    var observedExit: PublicIp.Exit? = null
         private set
     @Volatile var lastError = ""
         private set
@@ -131,6 +139,8 @@ object XrayBridge {
                 )
                 lastRx = rx; lastTx = tx; lastAt = now
                 latencyMs = intent.getLongExtra(EXTRA_LATENCY, -1).takeIf { it >= 0 }
+                probeHost = intent.getStringExtra(EXTRA_PROBE_HOST)
+                observedExit = intent.getStringExtra(EXTRA_EXIT_IP)?.let { PublicIp.Exit(it, intent.getStringExtra(EXTRA_EXIT_COUNTRY)) }
                 TunnelBus.emit(TunnelBus.Event.Stats(stats, xray = true))
             }
         }
@@ -189,6 +199,8 @@ object XrayBridge {
         stopPending = null
         isRunning = false
         latencyMs = null
+        probeHost = null
+        observedExit = null
     }
 
     fun connect(

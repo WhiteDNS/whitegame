@@ -278,6 +278,8 @@ internal val PERSIAN_DESKTOP: Map<String, String> = mapOf(
     "Use for probe" to "انتخاب برای آزمون",
     "Route probe · %s" to "آزمون مسیر · %s",
     "Probe latency" to "تأخیر آزمون",
+    "Route probe unavailable" to "تأخیر مسیر قابل اندازه‌گیری نیست",
+    "Exit country · %s" to "کشور خروجی · %s",
     "Live route probe" to "آزمون زندهٔ مسیر",
     "UDP route test" to "آزمون مسیر UDP",
     "Use a STUN server you trust. The server can see the IP used by this route." to "از سرور STUN مورد اعتماد استفاده کنید. سرور می‌تواند IP این مسیر را ببیند.",

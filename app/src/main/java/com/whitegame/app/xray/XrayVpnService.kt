@@ -19,12 +19,15 @@ import androidx.core.app.ServiceCompat
 import com.whitegame.app.MainActivity
 import com.whitegame.app.R
 import com.whitegame.app.connection.selectedVpnPackages
+import com.whitegame.app.network.PublicIp
+import com.whitegame.app.network.RouteProbe
 import libv2ray.CoreCallbackHandler
 import libv2ray.CoreController
 import libv2ray.Libv2ray
 import java.util.concurrent.Executors
 import java.util.concurrent.ScheduledFuture
 import java.util.concurrent.TimeUnit
+import java.util.UUID
 import com.whitegame.app.i18n.tr
 
 /**
@@ -109,8 +112,17 @@ class XrayVpnService : VpnService() {
             return fail(startId, tr("VPN establish failed: %s", tr(e.message ?: e.javaClass.simpleName)))
         } ?: return fail(startId, "VPN permission is not granted")
 
+        var exitProbe = runCatching { XrayExitProbe(RouteProbe.freePort(), UUID.randomUUID().toString()) }.getOrNull()
         try {
-            core.startLoop(config, pfd.fd)
+            try {
+                core.startLoop(exitProbe?.attach(config) ?: config, pfd.fd)
+            } catch (error: Exception) {
+                // The temporary probe port must not prevent the tunnel from starting.
+                if (exitProbe == null || error.message?.contains("address already in use", ignoreCase = true) != true) throw error
+                runCatching { core.stopLoop() }
+                exitProbe = null
+                core.startLoop(config, pfd.fd)
+            }
         } catch (t: Throwable) {
             runCatching { pfd.close() }
             return fail(startId, tr("Xray rejected the config: %s", tr(t.message ?: t.javaClass.simpleName)))
@@ -125,18 +137,20 @@ class XrayVpnService : VpnService() {
             }
             updateNotification(name, "Checking the path…")
         }
-        startMonitoring(startId, core, id, name, appliedDns)
+        startMonitoring(startId, core, id, name, appliedDns, exitProbe)
     }
 
     /**
      * Counters every 2s; a real HTTPS round trip through the core every 5s. That round trip is
      * the "handshake" the controller waits for: Xray has no handshake of its own to read.
      */
-    private fun startMonitoring(startId: Int, core: CoreController, id: String, name: String, dns: ArrayList<String>) {
+    private fun startMonitoring(startId: Int, core: CoreController, id: String, name: String, dns: ArrayList<String>, exitProbe: XrayExitProbe?) {
         var rx = 0L
         var tx = 0L
         var lastOkSec = 0L
         var latency = -1L
+        var exit: PublicIp.Exit? = null
+        var probeHost: String? = null
         monitorTasks += monitor.scheduleWithFixedDelay({
             val counters = runCatching { core.queryAllOutboundTrafficStats() }.getOrDefault("")
             publish(startId) {
@@ -154,16 +168,22 @@ class XrayVpnService : VpnService() {
                     putExtra(XrayBridge.EXTRA_TX, tx)
                     putExtra(XrayBridge.EXTRA_HANDSHAKE, lastOkSec)
                     putExtra(XrayBridge.EXTRA_LATENCY, latency)
+                    putExtra(XrayBridge.EXTRA_PROBE_HOST, probeHost)
+                    putExtra(XrayBridge.EXTRA_EXIT_IP, exit?.ip)
+                    putExtra(XrayBridge.EXTRA_EXIT_COUNTRY, exit?.country)
                 }
             }
         }, 1, 2, TimeUnit.SECONDS)
 
         monitorTasks += monitor.scheduleWithFixedDelay({
-            val result = runCatching {
+            val trace = runCatching { exitProbe?.measure() }.getOrNull()
+            val result = if (trace != null) Result.success(trace.first) else runCatching {
                 core.measureDelay(XrayConfig.DELAY_URL).also { check(it >= 0) { "timeout" } }
             }
             publish(startId) {
                 latency = result.getOrDefault(-1L)
+                exit = trace?.second
+                probeHost = if (trace != null) PublicIp.IPV4 else if (result.isSuccess) "www.gstatic.com" else null
                 result.onSuccess {
                     lastOkSec = System.currentTimeMillis() / 1000
                     updateNotification(name, tr("Connected · %sms", latency))

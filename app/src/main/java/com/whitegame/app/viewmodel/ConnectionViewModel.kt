@@ -72,6 +72,10 @@ class ConnectionViewModel @Inject constructor(
         private set
     var latencyMs by mutableStateOf<Long?>(null)
         private set
+    var probeHost by mutableStateOf<String?>(null)
+        private set
+    var observedExit by mutableStateOf<PublicIp.Exit?>(null)
+        private set
     var connectedSince by mutableStateOf<Long?>(null)
         private set
     var killSwitch by mutableStateOf(false)
@@ -156,6 +160,8 @@ class ConnectionViewModel @Inject constructor(
         viewModelScope.launch { tunnel.activeTunnel.collectLatest { activeTunnel = it } }
         viewModelScope.launch { tunnel.stats.collectLatest { stats = it } }
         viewModelScope.launch { tunnel.latencyMs.collectLatest { latencyMs = it } }
+        viewModelScope.launch { tunnel.probeHost.collectLatest { probeHost = it } }
+        viewModelScope.launch { tunnel.observedExit.collectLatest { observedExit = it } }
         viewModelScope.launch { tunnel.connectedSince.collectLatest { connectedSince = it } }
         viewModelScope.launch { tunnel.killSwitch.collectLatest { killSwitch = it } }
         viewModelScope.launch { tunnel.autoReconnect.collectLatest { autoReconnect = it } }

@@ -20,4 +20,11 @@ class PublicIpTest {
         assertNull(PublicIp.country("loc=T1"))
         assertNull(PublicIp.country("ip=203.0.113.7\n"))
     }
+
+    @Test
+    fun traceRequiresAnIpAndSupportsIpv6Routes() {
+        assertNull(PublicIp.parseExit("loc=DE"))
+        assertEquals(PublicIp.Exit("203.0.113.7", "DE"), PublicIp.parseExit("ip=203.0.113.7\nloc=DE"))
+        assertEquals("https://[2606:4700:4700::1111]/cdn-cgi/trace", PublicIp.traceUrl(PublicIp.IPV6))
+    }
 }

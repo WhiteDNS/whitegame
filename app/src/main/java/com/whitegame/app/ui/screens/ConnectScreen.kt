@@ -82,7 +82,9 @@ import com.whitegame.app.ui.theme.Trace3
 import com.whitegame.app.ui.theme.Type
 import com.whitegame.app.viewmodel.ConnectionViewModel
 import kotlinx.coroutines.delay
+import com.whitegame.app.i18n.Tr
 import com.whitegame.app.i18n.tr
+import java.util.Locale
 
 @Composable
 fun ConnectScreen(
@@ -280,9 +282,12 @@ private fun StateInstrument(
 
         Row(verticalAlignment = Alignment.Bottom) {
             if (state == TunnelState.CONNECTED) {
-                Text(vm.latencyMs?.toString() ?: "--", color = Trace, style = Type.readout)
-                Spacer(Modifier.width(6.dp))
-                Text("ms", color = Trace3, style = Type.mono, modifier = Modifier.padding(bottom = 8.dp))
+                val latency = vm.latencyMs
+                if (latency != null) {
+                    Text(latency.toString(), color = Trace, style = Type.readout)
+                    Spacer(Modifier.width(6.dp))
+                    Text("ms", color = Trace3, style = Type.mono, modifier = Modifier.padding(bottom = 8.dp))
+                } else Text("Route probe unavailable", color = Trace3, style = Type.small)
                 Spacer(Modifier.weight(1f))
                 Column(horizontalAlignment = Alignment.End) {
                     Legend("Uptime")
@@ -308,15 +313,22 @@ private fun StateInstrument(
         }
         if (state == TunnelState.CONNECTED) {
             VSpace(4.dp)
-            // Which servers the number follows, and how steady it is.
             Text(
                 listOfNotNull(
-                    tr(vm.pingTarget.name),
+                    vm.probeHost?.let { tr("Route probe · %s", it) },
                     vm.pingStats?.let { tr("±%s ms · %s%% loss", it.jitterMs, it.lossPct) },
                     vm.activePath?.let { tr(if (it == RelayPath.RELAY) "via relay" else "direct path") }
                 ).joinToString(" · "),
                 color = Trace2, style = Type.small, maxLines = 1, overflow = TextOverflow.Ellipsis
             )
+            VSpace(Space.sm)
+            val code = vm.observedExit?.country?.takeIf { it in Locale.getISOCountries() }
+            val country = code?.let {
+                val flag = String(it.map { letter -> 0x1F1E6 + (letter - 'A') }.toIntArray(), 0, 2)
+                val name = Locale("", it).getDisplayCountry(Locale.forLanguageTag(Tr.language.tag))
+                "$flag $name"
+            }
+            Text(tr("Exit country · %s", country ?: tr("Unavailable")), color = Trace2, style = Type.small)
         }
 
         VSpace(Space.md)

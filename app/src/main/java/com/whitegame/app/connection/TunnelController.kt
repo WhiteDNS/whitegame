@@ -2,6 +2,9 @@ package com.whitegame.app.connection
 
 import android.content.Context
 import android.content.Intent
+import android.net.ConnectivityManager
+import android.net.Network
+import android.net.NetworkCapabilities
 import android.net.VpnService
 import android.os.Build
 import com.whitegame.app.model.TunnelState
@@ -16,12 +19,16 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import org.amnezia.awg.GoBackend
 import javax.inject.Inject
 import javax.inject.Singleton
 import com.whitegame.app.i18n.tr
 import com.whitegame.app.log.EventLog
 import com.whitegame.app.network.ConsoleProxy
+import com.whitegame.app.network.PublicIp
+import com.whitegame.app.network.RouteProbe
+import java.net.Proxy
 
 /**
  * Owns the tunnel state machine: start/stop requests, connect timeout, auto-reconnect on a
@@ -56,9 +63,14 @@ class TunnelController @Inject constructor(
     private val _connectedSince = MutableStateFlow<Long?>(null)
     val connectedSince: StateFlow<Long?> = _connectedSince.asStateFlow()
 
-    /** Round-trip measured *through* the tunnel — the number that matters for games. */
+    /** Latest connection probe sent through the active tunnel. */
     private val _latencyMs = MutableStateFlow<Long?>(null)
     val latencyMs: StateFlow<Long?> = _latencyMs.asStateFlow()
+    private val _probeHost = MutableStateFlow<String?>(null)
+    val probeHost: StateFlow<String?> = _probeHost.asStateFlow()
+    private val _observedExit = MutableStateFlow<PublicIp.Exit?>(null)
+    val observedExit: StateFlow<PublicIp.Exit?> = _observedExit.asStateFlow()
+    private val connectivity by lazy { context.getSystemService(ConnectivityManager::class.java) }
 
     /** The game whose servers the live ping samples, shown in the notification mid-match. */
     private val _pingTarget = MutableStateFlow(PingTarget.DEFAULT)
@@ -267,31 +279,67 @@ class TunnelController @Inject constructor(
         }
     }
 
-    /**
-     * Samples latency through the tunnel. WireGuard routes the app's own traffic into the
-     * tunnel, so a plain connect measures the path games take. Xray excludes the app (its core
-     * sockets must bypass the tunnel), so there the core's own round trip is the number.
-     */
+    /** Measure only routes the active VPN can actually carry for this app. */
     private fun startPingLoop() {
         pingJob?.cancel()
         pingWindow.clear()
         pingJob = scope.launch {
+            if (!usingXray) launch {
+                while (true) {
+                    val network = activeVpnNetwork()
+                    val exit = network?.let {
+                        withContext(Dispatchers.IO) {
+                            val host = routedAddress(it, listOf(PublicIp.IPV4, PublicIp.IPV6))?.hostAddress ?: return@withContext null
+                            runCatching { PublicIp.exit(host = host) { url -> it.openConnection(url, Proxy.NO_PROXY) } }.getOrNull()
+                        }
+                    }
+                    _observedExit.value = exit.takeIf { activeVpnNetwork() == network }
+                    delay(if (_observedExit.value == null) 10_000 else 60_000)
+                }
+            }
             while (true) {
-                // One connect per tick to the picked game's own servers, so the number follows
-                // the route the match uses; Xray excludes this app, so there the core's RTT is used.
-                val ms = if (usingXray) XrayBridge.latencyMs
-                else com.whitegame.app.network.NetworkProber.probeTcp(_pingTarget.value.hosts.first(), 443, 1, 1500).avgMs
+                val previousHost = _probeHost.value
+                val ms = if (usingXray) {
+                    _probeHost.value = XrayBridge.probeHost
+                    _observedExit.value = XrayBridge.observedExit
+                    XrayBridge.latencyMs
+                } else {
+                    val target = _pingTarget.value
+                    val network = activeVpnNetwork()
+                    val reading = network?.let {
+                        withContext(Dispatchers.IO) {
+                            val hosts = if (target == PingTarget.DEFAULT) listOf(PublicIp.IPV4, PublicIp.IPV6) else target.hosts
+                            val host = routedAddress(it, hosts)?.hostAddress ?: return@withContext null
+                            host to RouteProbe.connectMs(host, timeoutMs = 1500, socketFactory = it.socketFactory)
+                        }
+                    }
+                    if (target != _pingTarget.value || network != activeVpnNetwork()) continue
+                    _probeHost.value = reading?.first
+                    reading?.second
+                }
+                if (previousHost != _probeHost.value) pingWindow.clear()
                 _latencyMs.value = ms
                 pingWindow.add(ms)
                 val stats = pingWindow.stats()
                 _pingStats.value = stats
-                liveLine = stats?.let { tr("%s · %s", it.summary(), tr(_pingTarget.value.name)) }
+                liveLine = stats?.let { tr("%s · %s", it.summary(), _probeHost.value.orEmpty()) }
                 // Remembered per tunnel so failover can pick the fastest one next time.
                 val id = _activeTunnel.value?.id
                 if (ms != null && id != null) prefs.edit().putLong(LATENCY_KEY + id, ms).apply()
                 delay(2000)
             }
         }
+    }
+
+    private fun activeVpnNetwork(): Network? = connectivity?.activeNetwork?.takeIf {
+        connectivity?.getNetworkCapabilities(it)?.hasTransport(NetworkCapabilities.TRANSPORT_VPN) == true
+    }
+
+    private fun routedAddress(network: Network, hosts: List<String>): java.net.InetAddress? {
+        val routes = connectivity?.getLinkProperties(network)?.routes.orEmpty()
+        return hosts.asSequence().flatMap { host ->
+            runCatching { network.getAllByName(host).asSequence() }.getOrDefault(emptySequence())
+        }.firstOrNull { address -> routes.any { route -> route.matches(address) } }
     }
 
     /** Picks the game the live ping follows; null goes back to [PingTarget.DEFAULT]. */
@@ -472,6 +520,8 @@ class TunnelController @Inject constructor(
         pingJob?.cancel()
         pingJob = null
         _latencyMs.value = null
+        _probeHost.value = null
+        _observedExit.value = null
         _pingStats.value = null
         liveLine = null
     }
@@ -609,6 +659,7 @@ class TunnelController @Inject constructor(
         }
 
         dnsJob?.cancel()
+        stopPingLoop()
         // Only one VPN runs at a time: hand over explicitly instead of letting Android revoke.
         if (tunnel.isXray) {
             if (WhiteGameVpnService.isRunning || _systemDns.value.dns != null) {

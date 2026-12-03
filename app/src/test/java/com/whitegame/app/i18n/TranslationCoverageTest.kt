@@ -86,7 +86,7 @@ class TranslationCoverageTest {
             "PresharedKey", "Interface", "ListenPort", "Reserved", "IncludedApplications", "ExcludedApplications",
             "DnsForwarder", "DNS ", "WhiteGameVpn", "XrayVpn", "%.1f GB", "%.1f MB", "%.0f KB", "%.1f MiB", "%.1f KiB",
             "ForceIPv4v6", "ForceIPv4", "ForceIPv6", "Shecan", "Cloudflare", "Google", "Mobile Legends", "Free Fire",
-            " - Apps on Google Play", "HTTP ", "Cache-Control", "no-cache, no-store", "Accept-Encoding", "Server-Timing",
+            " - Apps on Google Play", "HTTP ", "Cache-Control", "no-cache, no-store", "Accept-Encoding", "Server-Timing", "Proxy-Authorization",
             "Custom-UDP", "VLESS://", "VMESS://", "VMess", "TROJAN://", "Trojan", "SS://", "Shadowsocks", "Hysteria2",
             "TUIC://", "DNS-Endpoint", "DNS-Tunnel", "UTF-8", "yyyy-MM-dd HH:mm", "d MMM · HH:mm", "Mbps", "White²",
             "WireGuard | AmneziaWG | Xray", "WireGuard · AmneziaWG", "Android", "API ", "[Interface] …", "vless://… vmess://… trojan://… ss://…", "Jc / Jmin / Jmax",

@@ -9,7 +9,8 @@ import java.net.URL
  * ("access") IPs. Through a connected tunnel it is the tunnel's exit address instead.
  */
 object PublicIp {
-    private const val TRACE = "https://1.1.1.1/cdn-cgi/trace"
+    const val IPV4 = "1.1.1.1"
+    const val IPV6 = "2606:4700:4700::1111"
 
     /** The address and the country (ISO 3166 code, from Cloudflare's own lookup) the internet sees. */
     data class Exit(val ip: String, val country: String?)
@@ -18,21 +19,25 @@ object PublicIp {
     fun lookup(timeoutMs: Int = 5000): String = exit(timeoutMs).ip
 
     /** Blocking; call off the main thread. */
-    fun exit(timeoutMs: Int = 5000, proxy: Proxy? = null): Exit {
-        val url = URL(TRACE)
-        val connection = (if (proxy == null) url.openConnection() else url.openConnection(proxy)) as HttpURLConnection
+    fun exit(timeoutMs: Int = 5000, proxy: Proxy? = null, host: String = IPV4,
+             open: ((URL) -> java.net.URLConnection)? = null): Exit {
+        val url = URL(traceUrl(host))
+        val connection = (open?.invoke(url) ?: if (proxy == null) url.openConnection() else url.openConnection(proxy)) as HttpURLConnection
         try {
             connection.connectTimeout = timeoutMs
             connection.readTimeout = timeoutMs
             connection.instanceFollowRedirects = false
             connection.useCaches = false
             val body = connection.inputStream.bufferedReader().use { it.readText() }
-            val ip = parse(body) ?: throw IllegalStateException("Cloudflare did not report an IP address")
-            return Exit(ip, country(body))
+            return parseExit(body) ?: throw IllegalStateException("Cloudflare did not report an IP address")
         } finally {
             connection.disconnect()
         }
     }
+
+    internal fun traceUrl(host: String = IPV4): String = URL("https", host, "/cdn-cgi/trace").toExternalForm()
+
+    internal fun parseExit(trace: String): Exit? = parse(trace)?.let { Exit(it, country(trace)) }
 
     internal fun parse(trace: String): String? = field(trace, "ip")
 

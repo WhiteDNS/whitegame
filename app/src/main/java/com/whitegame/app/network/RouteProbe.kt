@@ -77,10 +77,10 @@ object RouteProbe {
     }
 
     /** Milliseconds for a TCP handshake to [host]:[port], one round trip like a ping; the DNS lookup is not counted. */
-    fun connectMs(host: String, port: Int = 443, timeoutMs: Int = 2000): Long? {
+    fun connectMs(host: String, port: Int = 443, timeoutMs: Int = 2000, socketFactory: javax.net.SocketFactory? = null): Long? {
         val address = runCatching { InetAddress.getByName(host) }.getOrNull() ?: return null
         return runCatching {
-            Socket().use { socket ->
+            (socketFactory?.createSocket() ?: Socket()).use { socket ->
                 val started = System.nanoTime()
                 socket.connect(InetSocketAddress(address, port), timeoutMs)
                 ((System.nanoTime() - started) / 1_000_000L).coerceAtLeast(1)
