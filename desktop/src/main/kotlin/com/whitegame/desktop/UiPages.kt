@@ -518,7 +518,8 @@ internal fun GamesPage(page: PageContext) {
         state.gameTests.forEach { MeasurementCard(it, page, latencyLabel = "HTTPS delay") }
     }
     key(state.activeId, state.phase, state.connectionSince, state.activePath, state.proxyPort) {
-        UdpRouteCard(state.proxyPort.takeIf { state.phase == DesktopPhase.CONNECTED })
+        val mode = state.activeConnectionMode.takeIf { state.phase == DesktopPhase.CONNECTED }
+        UdpRouteCard(state.proxyPort.takeIf { mode != null }, mode, page.dialogs)
     }
     Card {
         CardHeader("Catalog settings", "Leave blank for the built-in catalog")
@@ -528,7 +529,7 @@ internal fun GamesPage(page: PageContext) {
 }
 
 @Composable
-private fun UdpRouteCard(proxyPort: Int?) {
+private fun UdpRouteCard(proxyPort: Int?, mode: WindowsConnectionMode?, dialogs: DialogHost) {
     var text by remember { mutableStateOf("") }
     val address = remember(text) { UdpRouteProbe.endpoint(text) }
     var request by remember(text) { mutableStateOf<Pair<InetSocketAddress, Int?>?>(null) }
@@ -551,7 +552,8 @@ private fun UdpRouteCard(proxyPort: Int?) {
         results.forEach { (port, result) ->
             UiText(if (port == null) "Device route" else "Local proxy", UiType.bodyStrong)
             if (result == null) Notice("Could not start the UDP test.")
-            else KeyValues(listOf(
+            else {
+                KeyValues(listOf(
                 DesktopField("UDP replies", tr("%s of %s", result.stats.successful, result.stats.attempts)),
                 DesktopField("First UDP packet", metric(result.firstMs?.toDouble(), "ms")),
                 DesktopField("Steady UDP median", metric(result.medianMs?.toDouble(), "ms")),
@@ -559,7 +561,17 @@ private fun UdpRouteCard(proxyPort: Int?) {
                 DesktopField("UDP jitter", metric(result.jitterMs?.toDouble(), "ms")),
                 DesktopField("UDP probe loss", "${result.lossPercent}%"),
                 DesktopField("IP seen by STUN", result.seenAddresses.joinToString().ifEmpty { "—" })
-            ))
+                ))
+                if (address != null) UiButton("Copy UDP report", {
+                    val platform = if (DesktopPlatform.linux) "Linux" else "Windows"
+                    val route = when {
+                        port != null -> "socks5"
+                        mode != null -> "device-${mode.name}"
+                        else -> "device"
+                    }
+                    dialogs.copy(result.report(platform, route, address))
+                }, size = ButtonSize.Small)
+            }
         }
     }
 }

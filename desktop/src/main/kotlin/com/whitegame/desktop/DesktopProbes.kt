@@ -118,7 +118,7 @@ internal object DesktopProbes {
             }
             onProgress(results.size, distinct.size)
         }
-        return results.sortedBy { DnsData.distanceScore(it.pingMs, it.lossPct, it.jitterMs) }
+        return DnsData.rankResolvers(results)
     }
 
     /** Keep each route on the same reachable publisher HTTPS endpoint. */

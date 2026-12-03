@@ -25,7 +25,7 @@ on:
         options: [patch, minor, major]
         default: patch
       windows_process_probe:
-        description: Run the experimental Xray process routing probe on a non-release branch
+        description: Build pilot packages and run game routing probes on a non-release branch
         type: boolean
         default: false
 
@@ -91,7 +91,14 @@ jobs:
       - name: Stamp version
         run: bash .github/stamp-version.sh "${{ needs.version.outputs.version }}" "${{ needs.version.outputs.code }}"
       # No signing secrets here: this job also runs for pull requests, including from forks.
-      - run: ./gradlew testDebugUnitTest assembleDebug lintDebug --no-daemon
+      - run: ./gradlew testDebugUnitTest assembleDebug lintDebug --no-daemon "-PwhitegamePilot=${{ inputs.windows_process_probe && github.ref != 'refs/heads/main' }}"
+      - name: Upload the side-by-side test APK
+        if: inputs.windows_process_probe && github.ref != 'refs/heads/main'
+        uses: actions/upload-artifact@v4
+        with:
+          name: whitegame-android-pilot
+          path: app/build/outputs/apk/debug/app-debug.apk
+          if-no-files-found: error
       - name: Upload test report
         if: failure()
         uses: actions/upload-artifact@v4
@@ -227,6 +234,12 @@ jobs:
         timeout-minutes: 5
         shell: bash
         run: sudo --preserve-env=GITHUB_ACTIONS,RUNNER_ENVIRONMENT python3 desktop/src/test/fixtures/linux-network.py
+      - name: Probe Linux game scope and fail-closed routing
+        if: inputs.windows_process_probe && github.ref != 'refs/heads/main'
+        timeout-minutes: 5
+        run: |
+          sudo apt-get install --yes nftables
+          sudo unshare --net -- python3 desktop/src/test/fixtures/linux-game-scope.py desktop/build/native/Xray-linux-64.zip
       - uses: actions/upload-artifact@v4
         with:
           name: whitegame-linux-x64

@@ -296,6 +296,7 @@ internal val PERSIAN_DESKTOP: Map<String, String> = mapOf(
     "UDP jitter" to "نوسان تأخیر UDP",
     "UDP probe loss" to "افت بسته در آزمون UDP",
     "IP seen by STUN" to "IP مشاهده‌شده از STUN",
+    "Copy UDP report" to "کپی گزارش UDP",
     "Compare routes" to "مقایسه مسیرها",
     "No catalog test endpoint" to "اندپوینت تست در فهرست ندارد",
     "Device scan" to "اسکن دستگاه",

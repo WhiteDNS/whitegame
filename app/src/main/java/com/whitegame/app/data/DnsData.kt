@@ -13,6 +13,12 @@ object DnsData {
     fun scanCandidates(items: List<DnsItem>): List<DnsItem> =
         (items.filter { it.ip in preferredScanIps } + items).distinctBy { it.ip }.take(30)
 
+    fun rankResolvers(items: List<DnsItem>): List<DnsItem> = items.sortedWith(
+        compareBy<DnsItem> { it.lossPct ?: 100 }
+            .thenBy { it.jitterMs ?: Long.MAX_VALUE }
+            .thenBy { it.pingMs ?: Long.MAX_VALUE }
+    )
+
     fun fallback(): List<DnsItem> = listOf(
         DnsItem(1, "178.22.122.100", "Shecan", "Primary · anti-sanction", "IR"),
         DnsItem(2, "185.51.200.2", "Shecan", "Secondary", "IR"),

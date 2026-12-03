@@ -553,6 +553,7 @@ private fun GamesSection(
 
 @Composable
 private fun AndroidUdpRouteCard() {
+    val context = LocalContext.current
     var text by rememberSaveable { mutableStateOf("") }
     val address = remember(text) { UdpRouteProbe.endpoint(text) }
     var request by remember(text) { mutableStateOf<InetSocketAddress?>(null) }
@@ -582,6 +583,9 @@ private fun AndroidUdpRouteCard() {
             DataRow("UDP jitter", display(it.jitterMs))
             DataRow("UDP probe loss", "${it.lossPercent}%")
             DataRow("IP seen by STUN", it.seenAddresses.joinToString().ifEmpty { "—" })
+            if (address != null) SecondaryButton("Copy UDP report", onClick = {
+                copyToClipboard(context, tr("UDP route test"), it.report("Android", "whitegame-app", address))
+            }, modifier = Modifier.padding(Space.lg))
         }
     }
 }

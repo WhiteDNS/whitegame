@@ -15,6 +15,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
+import org.json.JSONObject
 
 /** An on-demand STUN Binding probe to an explicitly selected IP address. */
 object UdpRouteProbe {
@@ -31,6 +32,14 @@ object UdpRouteProbe {
         val medianMs = warm.takeIf { it.isNotEmpty() }?.let { (it[(it.size - 1) / 2] + it[it.size / 2]) / 2 }
         val p95Ms = warm.takeIf { it.isNotEmpty() }?.let { it[(it.size * 95 + 99) / 100 - 1] }
         val jitterMs = ProbeStats.from(samples.drop(1)).jitterMs
+
+        fun report(platform: String, route: String, target: InetSocketAddress): String = JSONObject()
+            .put("platform", platform).put("route", route)
+            .put("ipVersion", if (target.address.address.size == 4) 4 else 6)
+            .put("port", target.port).put("attempts", stats.attempts).put("replies", stats.successful)
+            .put("firstMs", firstMs ?: JSONObject.NULL).put("medianMs", medianMs ?: JSONObject.NULL)
+            .put("p95Ms", p95Ms ?: JSONObject.NULL).put("jitterMs", jitterMs ?: JSONObject.NULL)
+            .put("lossPercent", lossPercent).toString(2)
     }
 
     fun endpoint(text: String): InetSocketAddress? = runCatching {

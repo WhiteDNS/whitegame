@@ -129,11 +129,8 @@ class DnsViewModel @Inject constructor(
                     }
                     rows = updated.toList()
                 }
-                nearest = updated
-                    .filter { it.pingMs != null }
-                    .sortedBy { DnsData.distanceScore(it.pingMs, it.lossPct, it.jitterMs) }
-                    .take(8)
-                // The fastest become DNS-only mode's instant replacements when the chosen DNS times out.
+                nearest = DnsData.rankResolvers(updated).filter { it.pingMs != null }.take(8)
+                // DNS-only mode can reuse these measured resolvers if the chosen one times out.
                 tunnels.rememberDnsRanking(nearest.map { it.ip })
                 progress = if (stopFlag) tr("stopped") else tr("done · %s reachable", updated.count { it.pingMs != null })
             } finally {

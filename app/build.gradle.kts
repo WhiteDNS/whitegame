@@ -15,6 +15,7 @@ val signingProps = Properties().apply {
     val f = file("../keystore/signing.properties")
     if (f.exists()) f.inputStream().use { load(it) }
 }
+val pilotPackage = providers.gradleProperty("whitegamePilot").map(String::toBoolean).getOrElse(false)
 
 android {
     // `-Pabi=armeabi-v7a` (comma-separated for several) builds per-ABI APKs instead of one
@@ -67,6 +68,13 @@ android {
     }
 
     buildTypes {
+        debug {
+            if (pilotPackage) {
+                applicationIdSuffix = ".pilot"
+                versionNameSuffix = "-pilot"
+                resValue("string", "app_name", "WhiteGame Pilot")
+            }
+        }
         release {
             isMinifyEnabled = false
             signingConfig = signingConfigs.findByName("release")

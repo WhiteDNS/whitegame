@@ -8,6 +8,7 @@ import java.nio.ByteBuffer
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.runBlocking
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Test
@@ -56,6 +57,8 @@ class UdpRouteProbeTest {
                 assertEquals(7, result.stats.successful)
                 assertEquals(12.5, result.lossPercent, 0.0)
                 assertEquals(setOf(local.hostAddress), result.seenAddresses)
+                val report = result.report("Android", "whitegame-app", InetSocketAddress(local, server.localPort))
+                assertFalse(report.contains(requireNotNull(local.hostAddress)))
             } finally {
                 executor.shutdownNow()
             }

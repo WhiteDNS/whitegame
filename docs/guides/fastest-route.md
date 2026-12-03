@@ -30,6 +30,12 @@ subscription in **Tunnels** and press **Rank by ping**.
 
 <img src="../images/desktop-games.png" width="720" alt="Desktop games page comparing routes">
 
+## Test a controlled UDP route
+
+In **Network › Games › UDP route test**, enter the numeric IP address and port of a STUN server you control, then choose **Test device route**. Use `IP:port` for IPv4 and `[IP]:port` for IPv6. When a desktop local Xray proxy is active, **Test local proxy** checks the same endpoint over SOCKS5. On Android the device test uses WhiteGame's app route, which can differ from the game's route when app-specific VPN rules are active. Use **Copy UDP report** to share the sample count and statistics. The report omits both the target IP and the IP observed by STUN.
+
+Keep the endpoint, game region, profile and local network the same when comparing TUN with TUN + System Proxy. Check login and the game's own match statistics for each run. For a project-controlled endpoint, use a maintained Coturn instance in `stun-only` mode on its own listener. Scope firewall access to the test participants and keep the host's existing TURN service configuration separate. [STUN protocol](https://www.rfc-editor.org/rfc/rfc8489.html) · [Coturn configuration](https://github.com/coturn/coturn/blob/master/examples/etc/turnserver.conf)
+
 ## Keep the connection alive
 
 Open **Settings › Connection**:

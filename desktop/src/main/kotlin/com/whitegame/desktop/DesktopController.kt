@@ -752,7 +752,7 @@ internal class DesktopController(
                 (rows + dns.filterNot { (normalizedDnsAddress(it.endpoint) ?: it.id) in changed })
                     .sortedBy { DnsData.distanceScore(it.latencyMs?.toLong(), it.lossPercent?.toInt(), it.jitterMs?.toLong()) }
             } else rows
-            copy(dns = current, suggestedDns = current.firstOrNull { it.latencyMs != null })
+            copy(dns = current, suggestedDns = rows.firstOrNull { it.latencyMs != null })
         }
     }
 
@@ -781,7 +781,7 @@ internal class DesktopController(
         val addresses = next.map(DesktopDnsResolver::addressKey).toSet()
         update {
             val retained = dns.filter { (normalizedDnsAddress(it.endpoint) ?: it.id) in addresses }
-            copy(resolvers = next, dns = retained, suggestedDns = retained.firstOrNull { it.latencyMs != null })
+            copy(resolvers = next, dns = retained, suggestedDns = suggestedDns?.takeIf { it in retained })
         }
     }
 
