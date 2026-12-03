@@ -1,5 +1,6 @@
-"""Verify executable-based Xray routing on a disposable Windows VM or Linux network namespace."""
+"""Verify and measure Xray routing on a disposable Windows VM or Linux network namespace."""
 
+import argparse
 import concurrent.futures
 import contextlib
 import hashlib
@@ -8,7 +9,10 @@ import json
 import os
 import pathlib
 import shutil
+import socket
 import socketserver
+import ssl
+import statistics
 import subprocess
 import sys
 import tempfile
@@ -22,13 +26,46 @@ TARGET = "198.51.100.23"
 DESKTOP = pathlib.Path(__file__).resolve().parents[3]
 WINDOWS = sys.platform == "win32"
 CLIENT = '''
-import socket, sys
+import http.client, json, os, socket, sys, time
 target = (sys.argv[1], 7345)
 kind = sys.argv[2]
-if kind == "tcp":
+
+def read_tcp():
     with socket.create_connection(target, timeout=3) as conn:
         conn.sendall(b"GET / HTTP/1.0\\r\\n\\r\\n")
-        print(conn.makefile("rb").read().split(b"\\r\\n\\r\\n", 1)[1].decode())
+        with http.client.HTTPResponse(conn) as response:
+            response.begin()
+            if response.status != 200:
+                raise RuntimeError("TCP probe did not receive HTTP 200")
+            return response.read().decode()
+
+if kind == "tcp":
+    print(read_tcp())
+elif kind.startswith("measure-"):
+    expected = sys.argv[3].encode()
+    started = time.perf_counter()
+    if read_tcp().encode() != expected:
+        raise RuntimeError("TCP response came from the wrong route")
+    tcp_ms = (time.perf_counter() - started) * 1000
+    samples = []
+    scenario = kind.removeprefix("measure-").encode()
+    with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as conn:
+        conn.connect(target)
+        conn.settimeout(0.75)
+        for sequence in range(8):
+            payload = scenario + bytes([sequence]) + os.urandom(8)
+            started = time.perf_counter()
+            conn.send(payload)
+            try:
+                response = conn.recv(64)
+            except TimeoutError:
+                samples.append(None)
+            else:
+                if response != expected + payload:
+                    raise RuntimeError("UDP reply has the wrong route or probe identifier")
+                samples.append((time.perf_counter() - started) * 1000)
+            time.sleep(0.01)
+    print(json.dumps({"tcp_ms": tcp_ms, "udp_ms": samples}))
 else:
     with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as conn:
         conn.settimeout(3)
@@ -44,6 +81,7 @@ else:
 class Http(http.server.BaseHTTPRequestHandler):
     def do_GET(self):
         self.send_response(200)
+        self.send_header("Content-Length", str(len(self.server.marker)))
         self.end_headers()
         self.wfile.write(self.server.marker)
 
@@ -53,8 +91,21 @@ class Http(http.server.BaseHTTPRequestHandler):
 
 class Datagram(socketserver.BaseRequestHandler):
     def handle(self):
-        _, sock = self.request
-        sock.sendto(self.server.marker, self.client_address)
+        payload, sock = self.request
+        marker = self.server.marker
+        if payload == b"probe":
+            sock.sendto(marker, self.client_address)
+            return
+        if len(payload) < 9:
+            return
+        scenario, sequence = payload[:-9], payload[-9]
+        if scenario not in (b"healthy", b"impaired", b"blocked"):
+            return
+        if scenario == b"blocked" or (scenario == b"impaired" and sequence == 4):
+            return
+        if scenario == b"impaired":
+            time.sleep(0.06 if sequence % 2 else 0.015)
+        sock.sendto(marker + payload, self.client_address)
 
 
 def validate_environment():
@@ -89,13 +140,13 @@ def unpack_engine(source, root):
     return binary
 
 
-def wait_ready(worker, condition, seconds):
+def wait_ready(worker, condition, seconds, error="Xray did not install its test TUN route."):
     end = time.monotonic() + seconds
     while time.monotonic() < end and worker.poll() is None:
         if condition():
             return
         time.sleep(0.2)
-    raise RuntimeError("Xray did not install its test TUN route.")
+    raise RuntimeError(error)
 
 
 def linux_route():
@@ -104,7 +155,6 @@ def linux_route():
 
 @contextlib.contextmanager
 def linux_tunnel(binary, config, adapter):
-    subprocess.run(["ip", "link", "set", "lo", "up"], check=True, timeout=8)
     worker = subprocess.Popen([binary, "run", "-config", config])
     try:
         wait_ready(worker, lambda: f"dev {adapter}" in linux_route().stdout, 10)
@@ -184,11 +234,85 @@ def probe(app, kind, expected, env):
     return result.returncode == 0 and marker == expected
 
 
-def main(archive):
+@contextlib.contextmanager
+def relay(binary, root, outbound):
+    with socket.socket() as listener:
+        listener.bind(("127.0.0.1", 0))
+        port = listener.getsockname()[1]
+    cert = json.loads(subprocess.check_output(
+        [binary, "tls", "cert", "-domain=localhost", "-expire=1h", "-json"], text=True, timeout=8,
+    ))
+    pin = hashlib.sha256(ssl.PEM_cert_to_DER_cert("\n".join(cert["certificate"]))).hexdigest()
+    identity = str(uuid.uuid4())
+    stream = {"network": "ws", "security": "tls", "wsSettings": {"path": "/whitegame-probe"}}
+    settings = outbound["settings"]
+    target, target_port = settings["redirect"].rsplit(":", 1)
+    settings["finalRules"] = [
+        {"action": "allow", "network": "tcp,udp", "port": int(target_port), "ip": [f"{target}/32"]},
+        {"action": "block"},
+    ]
+    config = root / "relay.json"
+    config.write_text(json.dumps({
+        "log": {"loglevel": "warning", "access": "none"},
+        "inbounds": [{
+            "listen": "127.0.0.1", "port": port, "protocol": "vless",
+            "settings": {"clients": [{"id": identity}], "decryption": "none"},
+            "streamSettings": {**stream, "tlsSettings": {"certificates": [cert]}},
+        }],
+        "outbounds": [outbound],
+    }), encoding="utf-8")
+
+    def listening():
+        try:
+            with socket.create_connection(("127.0.0.1", port), timeout=0.5):
+                return True
+        except ConnectionRefusedError:
+            return False
+
+    with subprocess.Popen([binary, "run", "-config", config]) as worker:
+        try:
+            wait_ready(worker, listening, 8, "Xray did not start the VLESS relay.")
+            yield {
+                "tag": "selected", "protocol": "vless",
+                "settings": {"address": "127.0.0.1", "port": port, "id": identity, "encryption": "none"},
+                "streamSettings": {**stream, "tlsSettings": {"serverName": "localhost", "pinnedPeerCertSha256": pin}},
+            }
+        finally:
+            if worker.poll() is None:
+                worker.kill()
+
+
+def measure(app, scenario, marker, env):
+    sample = json.loads(subprocess.check_output(
+        [app, "-c", CLIENT, TARGET, f"measure-{scenario}", marker], env=env, text=True, timeout=15,
+    ))
+    udp = sample["udp_ms"]
+    warm = [rtt for rtt in udp[1:] if rtt is not None]
+    changes = [abs(a - b) for a, b in zip(udp[1:], udp[2:]) if a is not None and b is not None]
+    received = sum(rtt is not None for rtt in udp)
+    report = {
+        "http_first_reply_ms": round(sample["tcp_ms"], 2),
+        "udp_first_packet_rtt_ms": round(udp[0], 2) if udp[0] is not None else None,
+        "udp_warm_median_ms": round(statistics.median(warm), 2) if warm else None,
+        "udp_warm_mean_rtt_change_ms": round(statistics.mean(changes), 2) if changes else None,
+        "udp_received": received, "udp_sent": len(udp), "udp_loss_pct": 100 * (len(udp) - received) / len(udp),
+    }
+    print(f"{marker}/{scenario}: {json.dumps(report)}", flush=True)
+    expected_missing = {"healthy": [], "impaired": [4], "blocked": list(range(len(udp)))}[scenario]
+    failed = [sequence for sequence, rtt in enumerate(udp) if rtt is None]
+    if failed != expected_missing:
+        raise RuntimeError(f"{marker}/{scenario}: expected missing probes {expected_missing}, got {failed}")
+    if scenario == "impaired" and (report["udp_warm_mean_rtt_change_ms"] or 0) < 20:
+        raise RuntimeError("The probe failed to observe the injected UDP RTT variation.")
+
+
+def main(archive, measure_relay):
     validate_environment()
     with tempfile.TemporaryDirectory(prefix="whitegame-xray-") as directory, contextlib.ExitStack() as stack:
         root = pathlib.Path(directory).resolve()
         binary = unpack_engine(archive, root)
+        if not WINDOWS:
+            subprocess.run(["ip", "link", "set", "lo", "up"], check=True, timeout=8)
         env = os.environ.copy()
         if WINDOWS:
             # The copied test executables use the same Python runtime as the control.
@@ -209,6 +333,8 @@ def main(archive):
                 threading.Thread(target=server.serve_forever, daemon=True).start()
                 stack.callback(server.shutdown)
             outbounds.append({"tag": marker, "protocol": "freedom", "settings": {"redirect": f"127.0.0.1:{port}"}})
+        if measure_relay:
+            outbounds[1] = stack.enter_context(relay(binary, root, outbounds[1]))
         config = root / f"{adapter}.json"
         config.write_text(json.dumps({
             "log": {"loglevel": "warning"},
@@ -226,10 +352,16 @@ def main(archive):
                        for app, expected in [(sys.executable, "direct")] + [(app, "selected") for app in selected]
                        for kind in ("tcp", "udp-connected", "udp-unconnected")]
             results = [task.result() for task in concurrent.futures.as_completed(results)]
+            if measure_relay and all(results):
+                measure(sys.executable, "healthy", "direct", env)
+                for scenario in ("healthy", "impaired", "blocked"):
+                    measure(selected[0], scenario, "selected", env)
         return 0 if all(results) else 1
 
 
 if __name__ == "__main__":
-    if len(sys.argv) != 2:
-        raise SystemExit(f"Usage: python {sys.argv[0]} <packaged Xray archive>")
-    sys.exit(main(sys.argv[1]))
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("archive", help="The packaged Xray archive for this platform")
+    parser.add_argument("--measure-relay", action="store_true", help="Compare the direct route with a controlled VLESS relay")
+    args = parser.parse_args()
+    sys.exit(main(args.archive, args.measure_relay))
