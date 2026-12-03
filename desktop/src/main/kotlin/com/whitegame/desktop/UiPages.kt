@@ -21,6 +21,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -37,6 +38,9 @@ import com.whitegame.app.connection.RelayPath
 import com.whitegame.app.i18n.tr
 import com.whitegame.app.log.EventLog
 import com.whitegame.app.log.LogLevel
+import com.whitegame.app.network.UdpRouteProbe
+import java.io.IOException
+import java.net.InetSocketAddress
 import kotlinx.coroutines.delay
 
 /** What every page needs: the state, the way to act on it, dialogs and the remembered drafts. */
@@ -513,10 +517,50 @@ internal fun GamesPage(page: PageContext) {
         if (state.gameTests.isEmpty()) Notice("Choose Test HTTPS or Compare routes on a game to see its results.")
         state.gameTests.forEach { MeasurementCard(it, page, latencyLabel = "HTTPS delay") }
     }
+    key(state.activeId, state.phase, state.connectionSince, state.activePath, state.proxyPort) {
+        UdpRouteCard(state.proxyPort.takeIf { state.phase == DesktopPhase.CONNECTED })
+    }
     Card {
         CardHeader("Catalog settings", "Leave blank for the built-in catalog")
         UiField(catalog, { catalog = it; drafts.catalog = it }, label = "Catalog URL", enabled = page.idle, placeholder = "https://")
         Row { UiButton("Update catalog", { page.dispatch(DesktopAction.UpdateCatalog(catalog.trim())) }, enabled = page.idle, size = ButtonSize.Small) }
+    }
+}
+
+@Composable
+private fun UdpRouteCard(proxyPort: Int?) {
+    var text by remember { mutableStateOf("") }
+    val address = remember(text) { UdpRouteProbe.endpoint(text) }
+    var request by remember(text) { mutableStateOf<Pair<InetSocketAddress, Int?>?>(null) }
+    var results by remember(text) { mutableStateOf<Map<Int?, UdpRouteProbe.Result?>>(emptyMap()) }
+    LaunchedEffect(request) {
+        val (target, port) = request ?: return@LaunchedEffect
+        val result = try { UdpRouteProbe.measure(target, port) } catch (_: IOException) { null }
+        results = results + (port to result)
+        request = null
+    }
+    Card {
+        CardHeader("UDP route test", "Use a STUN server you trust. The server can see the IP used by this route.")
+        UiField(text, { text = it }, label = "STUN IP and port", enabled = request == null, placeholder = "192.0.2.1:3478")
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            UiButton("Test device route", { address?.let { request = it to null } }, enabled = address != null && request == null)
+            if (proxyPort != null) UiButton("Test local proxy", { address?.let { request = it to proxyPort } },
+                enabled = address != null && request == null)
+        }
+        if (request != null) Notice("Measuring UDP…")
+        results.forEach { (port, result) ->
+            UiText(if (port == null) "Device route" else "Local proxy", UiType.bodyStrong)
+            if (result == null) Notice("Could not start the UDP test.")
+            else KeyValues(listOf(
+                DesktopField("UDP replies", tr("%s of %s", result.stats.successful, result.stats.attempts)),
+                DesktopField("First UDP packet", metric(result.firstMs?.toDouble(), "ms")),
+                DesktopField("Steady UDP median", metric(result.medianMs?.toDouble(), "ms")),
+                DesktopField("Steady UDP p95", metric(result.p95Ms?.toDouble(), "ms")),
+                DesktopField("UDP jitter", metric(result.jitterMs?.toDouble(), "ms")),
+                DesktopField("UDP probe loss", "${result.lossPercent}%"),
+                DesktopField("IP seen by STUN", result.seenAddresses.joinToString().ifEmpty { "—" })
+            ))
+        }
     }
 }
 

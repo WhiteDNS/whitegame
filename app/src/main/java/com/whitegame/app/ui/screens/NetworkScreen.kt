@@ -31,7 +31,9 @@ import androidx.compose.material.icons.outlined.Stop
 import androidx.compose.material3.Icon
 import com.whitegame.app.ui.components.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -81,6 +83,9 @@ import com.whitegame.app.viewmodel.ConnectionViewModel
 import com.whitegame.app.viewmodel.DnsViewModel
 import com.whitegame.app.viewmodel.GamesViewModel
 import com.whitegame.app.i18n.tr
+import com.whitegame.app.network.UdpRouteProbe
+import java.io.IOException
+import java.net.InetSocketAddress
 
 private val SECTIONS = listOf("DNS", "Games")
 
@@ -483,6 +488,9 @@ private fun GamesSection(
                 ComparisonRouteCard(row)
             }
         }
+        item {
+            key(connectionVm.state, connectionVm.connectedSince, connectionVm.activePath) { AndroidUdpRouteCard() }
+        }
 
         item {
             SecondaryButton(if (showCatalogSettings) "Hide catalog settings" else "Catalog settings", onClick = { showCatalogSettings = !showCatalogSettings }, modifier = Modifier.fillMaxWidth())
@@ -539,6 +547,41 @@ private fun GamesSection(
                     }
                 }
             }
+        }
+    }
+}
+
+@Composable
+private fun AndroidUdpRouteCard() {
+    var text by rememberSaveable { mutableStateOf("") }
+    val address = remember(text) { UdpRouteProbe.endpoint(text) }
+    var request by remember(text) { mutableStateOf<InetSocketAddress?>(null) }
+    var result by remember(text) { mutableStateOf<UdpRouteProbe.Result?>(null) }
+    var failed by remember(text) { mutableStateOf(false) }
+    LaunchedEffect(request) {
+        val target = request ?: return@LaunchedEffect
+        result = try { UdpRouteProbe.measure(target) } catch (_: IOException) { null }
+        failed = result == null
+        request = null
+    }
+    RowGroup {
+        Column(Modifier.padding(Space.lg), verticalArrangement = Arrangement.spacedBy(Space.sm)) {
+            SectionHeader("UDP route test", "Uses WhiteGame’s current Android route. App-specific VPN rules can give a game a different route.")
+            Text("Use a STUN server you trust. The server can see the IP used by this route.", style = Type.small, color = Trace3)
+            Field("STUN IP and port", text, { text = it }, placeholder = "192.0.2.1:3478", mono = true, enabled = request == null)
+            SecondaryButton("Test device route", onClick = { request = address }, enabled = address != null && request == null,
+                loading = request != null)
+            if (failed) Notice("Could not start the UDP test.")
+        }
+        result?.let {
+            fun display(ms: Long?) = ms?.let { value -> tr("%s ms", value) } ?: "—"
+            DataRow("UDP replies", tr("%s of %s", it.stats.successful, it.stats.attempts))
+            DataRow("First UDP packet", display(it.firstMs))
+            DataRow("Steady UDP median", display(it.medianMs))
+            DataRow("Steady UDP p95", display(it.p95Ms))
+            DataRow("UDP jitter", display(it.jitterMs))
+            DataRow("UDP probe loss", "${it.lossPercent}%")
+            DataRow("IP seen by STUN", it.seenAddresses.joinToString().ifEmpty { "—" })
         }
     }
 }

@@ -1,0 +1,73 @@
+package com.whitegame.app.network
+
+import java.net.DatagramPacket
+import java.net.DatagramSocket
+import java.net.InetAddress
+import java.net.InetSocketAddress
+import java.nio.ByteBuffer
+import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
+import kotlinx.coroutines.runBlocking
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
+import org.junit.Test
+
+class UdpRouteProbeTest {
+    private val cookie = 0x2112a442
+
+    @Test fun acceptsOnlyNumericUnicastEndpoints() {
+        assertEquals(3478, UdpRouteProbe.endpoint("192.0.2.1:3478")?.port)
+        assertEquals(16, UdpRouteProbe.endpoint("[2001:db8::1]:3478")?.address?.address?.size)
+        listOf("localhost:3478", "0.0.0.0:3478", "224.0.0.1:3478", "127.0.0.1:0", "127.0.0.1:3478#tag")
+            .forEach { assertNull(it, UdpRouteProbe.endpoint(it)) }
+    }
+
+    @Test fun validatesTheStunTransactionAndDecodesBothAddressFamilies() {
+        val transaction = ByteArray(12) { it.toByte() }
+        listOf("192.0.2.1", "2001:db8::1").forEach { text ->
+            val address = InetAddress.getByName(text)
+            val response = response(transaction, address)
+            assertEquals(address.hostAddress, UdpRouteProbe.parseReply(response, transaction))
+            assertNull(UdpRouteProbe.parseReply(response, ByteArray(12)))
+            assertNull(UdpRouteProbe.parseReply(response.copyOf(response.size - 1), transaction))
+        }
+    }
+
+    @Test fun staleDatagramsAreIgnoredAndLossIsCounted() = runBlocking {
+        val local = InetAddress.getByName("127.0.0.1")
+        DatagramSocket(0, local).use { server ->
+            server.soTimeout = 4_000
+            val executor = Executors.newSingleThreadExecutor()
+            try {
+                val peer = executor.submit {
+                    var first: ByteArray? = null
+                    repeat(8) { index ->
+                        val request = DatagramPacket(ByteArray(64), 64)
+                        server.receive(request)
+                        val transaction = request.data.copyOfRange(8, 20)
+                        if (index == 0) first = transaction
+                        val payload = response(if (index == 3) first!! else transaction, local)
+                        server.send(DatagramPacket(payload, payload.size, request.socketAddress))
+                    }
+                }
+                val result = UdpRouteProbe.measure(InetSocketAddress(local, server.localPort))
+                peer.get(4, TimeUnit.SECONDS)
+                assertNull(result.samples[3])
+                assertEquals(7, result.stats.successful)
+                assertEquals(12.5, result.lossPercent, 0.0)
+                assertEquals(setOf(local.hostAddress), result.seenAddresses)
+            } finally {
+                executor.shutdownNow()
+            }
+        }
+    }
+
+    private fun response(transaction: ByteArray, address: InetAddress): ByteArray {
+        val ip = address.address
+        val mask = ByteBuffer.allocate(16).putInt(cookie).put(transaction).array()
+        val masked = ip.indices.map { (ip[it].toInt() xor mask[it].toInt()).toByte() }.toByteArray()
+        return ByteBuffer.allocate(28 + ip.size).putShort(0x0101).putShort((8 + ip.size).toShort())
+            .putInt(cookie).put(transaction).putShort(0x0020).putShort((4 + ip.size).toShort())
+            .putShort(if (ip.size == 4) 1 else 2).putShort((3478 xor (cookie shr 16)).toShort()).put(masked).array()
+    }
+}

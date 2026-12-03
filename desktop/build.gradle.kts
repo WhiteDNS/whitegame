@@ -24,7 +24,7 @@ kotlin {
                 "connection/WarpProvisioning", "connection/HostedProvisioning", "connection/WireGuardProbe",
                 "connection/TunnelExport", "data/DnsData", "data/SubscriptionSource", "data/SubscriptionScan",
                 "model/Models", "network/CloudflareSpeedTest", "network/Dns", "network/ProbeStats",
-                "network/RouteProbe", "network/NetworkProber", "network/GameComparison", "xray/XrayConfig"
+                "network/RouteProbe", "network/UdpRouteProbe", "network/NetworkProber", "network/GameComparison", "xray/XrayConfig"
             ).map { "com/whitegame/app/$it.kt" }
         )
     }

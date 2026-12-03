@@ -23,11 +23,13 @@ import zipfile
 
 
 TARGET = "198.51.100.23"
+TARGET_V6 = "2001:db8::23"
 DESKTOP = pathlib.Path(__file__).resolve().parents[3]
 WINDOWS = sys.platform == "win32"
 CLIENT = '''
 import http.client, json, os, socket, sys, time
 target = (sys.argv[1], 7345)
+family = socket.AF_INET6 if ":" in target[0] else socket.AF_INET
 kind = sys.argv[2]
 
 def read_tcp():
@@ -49,7 +51,7 @@ elif kind.startswith("measure-"):
     tcp_ms = (time.perf_counter() - started) * 1000
     samples = []
     scenario = kind.removeprefix("measure-").encode()
-    with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as conn:
+    with socket.socket(family, socket.SOCK_DGRAM) as conn:
         conn.connect(target)
         conn.settimeout(0.75)
         for sequence in range(8):
@@ -67,7 +69,7 @@ elif kind.startswith("measure-"):
             time.sleep(0.01)
     print(json.dumps({"tcp_ms": tcp_ms, "udp_ms": samples}))
 else:
-    with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as conn:
+    with socket.socket(family, socket.SOCK_DGRAM) as conn:
         conn.settimeout(3)
         if kind == "udp-connected":
             conn.connect(target)
@@ -149,15 +151,16 @@ def wait_ready(worker, condition, seconds, error="Xray did not install its test 
     raise RuntimeError(error)
 
 
-def linux_route():
-    return subprocess.run(["ip", "route", "get", TARGET], text=True, capture_output=True, timeout=8)
+def linux_route(target):
+    return subprocess.run(["ip", "route", "get", target], text=True, capture_output=True, timeout=8)
 
 
 @contextlib.contextmanager
-def linux_tunnel(binary, config, adapter):
+def linux_tunnel(binary, config, adapter, prefix):
+    target = prefix.split("/", 1)[0]
     worker = subprocess.Popen([binary, "run", "-config", config])
     try:
-        wait_ready(worker, lambda: f"dev {adapter}" in linux_route().stdout, 10)
+        wait_ready(worker, lambda: f"dev {adapter}" in linux_route(target).stdout, 10)
         yield
     finally:
         worker.terminate()
@@ -167,7 +170,7 @@ def linux_tunnel(binary, config, adapter):
             worker.kill()
             worker.wait()
             raise
-        if linux_route().returncode == 0:
+        if linux_route(target).returncode == 0:
             raise RuntimeError("The Linux test route remained after disconnect.")
         print("Test route removed", flush=True)
 
@@ -176,9 +179,9 @@ def ps_literal(value):
     return "'" + str(value).replace("'", "''") + "'"
 
 
-def windows_routes():
+def windows_routes(prefix):
     script = ("$ErrorActionPreference='Stop'; "
-              f"Get-NetRoute -PolicyStore ActiveStore | Where-Object DestinationPrefix -eq '{TARGET}/32' | "
+              f"Get-NetRoute -PolicyStore ActiveStore | Where-Object DestinationPrefix -eq '{prefix}' | "
               "Select-Object -ExpandProperty InterfaceAlias")
     routes = subprocess.run(["powershell.exe", "-NoProfile", "-NonInteractive", "-Command", script],
                             check=True, text=True, stdout=subprocess.PIPE, timeout=20)
@@ -186,8 +189,8 @@ def windows_routes():
 
 
 @contextlib.contextmanager
-def windows_tunnel(binary, config, adapter):
-    if windows_routes():
+def windows_tunnel(binary, config, adapter, prefix):
+    if windows_routes(prefix):
         raise RuntimeError("The documentation address already has a host route on this VM.")
     session = config.parent
     status_path = session / "status.json"
@@ -214,23 +217,27 @@ def windows_tunnel(binary, config, adapter):
                               creationflags=subprocess.CREATE_NO_WINDOW)
     try:
         wait_ready(worker, lambda: phase().get("phase") == "running", 42)
-        if adapter not in windows_routes():
+        if adapter not in windows_routes(prefix):
             raise RuntimeError("Wintun reported ready without the fixture host route.")
         yield
     finally:
         (session / "stop").touch()
         worker.wait(timeout=40)
         state = phase()
-        if state.get("phase") != "stopped" or windows_routes():
+        if state.get("phase") != "stopped" or windows_routes(prefix):
             raise RuntimeError(f"Windows fixture ended with {state.get('phase')}: {state.get('detail')}")
         print("Test route removed", flush=True)
 
 
-def probe(app, kind, expected, env):
-    result = subprocess.run([app, "-c", CLIENT, TARGET, kind], env=env,
+def probe(app, target, kind, expected, env, launcher=None):
+    command = [app, "-c", CLIENT, target, kind]
+    if launcher is not None:
+        command = [launcher, "-c", "import subprocess, sys; subprocess.run(sys.argv[1:], check=True)", *command]
+    result = subprocess.run(command, env=env,
                             text=True, capture_output=True, timeout=8)
     marker = result.stdout.strip() or (result.stderr.splitlines() or ["no output"])[-1]
-    print(f"{pathlib.Path(app).name} {kind} expected {expected}, received {marker}", flush=True)
+    role = f"{pathlib.Path(app).name} (launched by selected launcher)" if launcher is not None else pathlib.Path(app).name
+    print(f"{role} {kind} expected {expected}, received {marker}", flush=True)
     return result.returncode == 0 and marker == expected
 
 
@@ -282,9 +289,9 @@ def relay(binary, root, outbound):
                 worker.kill()
 
 
-def measure(app, scenario, marker, env):
+def measure(app, target, scenario, marker, env):
     sample = json.loads(subprocess.check_output(
-        [app, "-c", CLIENT, TARGET, f"measure-{scenario}", marker], env=env, text=True, timeout=15,
+        [app, "-c", CLIENT, target, f"measure-{scenario}", marker], env=env, text=True, timeout=15,
     ))
     udp = sample["udp_ms"]
     warm = [rtt for rtt in udp[1:] if rtt is not None]
@@ -306,8 +313,11 @@ def measure(app, scenario, marker, env):
         raise RuntimeError("The probe failed to observe the injected UDP RTT variation.")
 
 
-def main(archive, measure_relay):
+def main(archive, measure_relay, ipv6):
     validate_environment()
+    target = TARGET_V6 if ipv6 else TARGET
+    prefix = f"{target}/128" if ipv6 else f"{target}/32"
+    gateway = "fd01:7767::1/64" if ipv6 else "198.18.0.1/30"
     with tempfile.TemporaryDirectory(prefix="whitegame-xray-") as directory, contextlib.ExitStack() as stack:
         root = pathlib.Path(directory).resolve()
         binary = unpack_engine(archive, root)
@@ -339,23 +349,25 @@ def main(archive, measure_relay):
         config.write_text(json.dumps({
             "log": {"loglevel": "warning"},
             "inbounds": [{"protocol": "tun", "tag": "tun", "settings": {
-                "name": adapter, "gateway": ["198.18.0.1/30"],
-                "autoSystemRoutingTable": [f"{TARGET}/32"], "autoOutboundsInterface": "",
+                "name": adapter, "gateway": [gateway],
+                "autoSystemRoutingTable": [prefix], "autoOutboundsInterface": "",
             }}],
             "outbounds": outbounds,
             "routing": {"rules": [{"type": "field", "inboundTag": ["tun"],
                                   "process": [app.as_posix() for app in selected], "outboundTag": "selected"}]},
         }), encoding="utf-8")
         run_tunnel = windows_tunnel if WINDOWS else linux_tunnel
-        with run_tunnel(binary, config, adapter), concurrent.futures.ThreadPoolExecutor(max_workers=9) as tasks:
-            results = [tasks.submit(probe, app, kind, expected, env)
+        with run_tunnel(binary, config, adapter, prefix), concurrent.futures.ThreadPoolExecutor(max_workers=9) as tasks:
+            results = [tasks.submit(probe, app, target, kind, expected, env)
                        for app, expected in [(sys.executable, "direct")] + [(app, "selected") for app in selected]
                        for kind in ("tcp", "udp-connected", "udp-unconnected")]
             results = [task.result() for task in concurrent.futures.as_completed(results)]
+            results.append(probe(selected[0], target, "udp-connected", "selected", env, launcher=selected[1]))
+            results.append(probe(sys.executable, target, "udp-connected", "direct", env, launcher=selected[1]))
             if measure_relay and all(results):
-                measure(sys.executable, "healthy", "direct", env)
+                measure(sys.executable, target, "healthy", "direct", env)
                 for scenario in ("healthy", "impaired", "blocked"):
-                    measure(selected[0], scenario, "selected", env)
+                    measure(selected[0], target, scenario, "selected", env)
         return 0 if all(results) else 1
 
 
@@ -363,5 +375,6 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("archive", help="The packaged Xray archive for this platform")
     parser.add_argument("--measure-relay", action="store_true", help="Compare the direct route with a controlled VLESS relay")
+    parser.add_argument("--ipv6", action="store_true", help="Route an isolated IPv6 documentation address")
     args = parser.parse_args()
-    sys.exit(main(args.archive, args.measure_relay))
+    sys.exit(main(args.archive, args.measure_relay, args.ipv6))

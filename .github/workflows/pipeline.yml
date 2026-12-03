@@ -182,7 +182,10 @@ jobs:
       - name: Probe Xray game and launcher routing
         if: inputs.windows_process_probe && github.ref != 'refs/heads/main'
         shell: pwsh
-        run: python desktop/src/test/fixtures/xray-process-routing.py desktop/build/native/Xray-windows-64.zip --measure-relay
+        run: |
+          python desktop/src/test/fixtures/xray-process-routing.py desktop/build/native/Xray-windows-64.zip --measure-relay
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python desktop/src/test/fixtures/xray-process-routing.py desktop/build/native/Xray-windows-64.zip --measure-relay --ipv6
       - uses: actions/upload-artifact@v4
         with:
           name: whitegame-windows-x64
