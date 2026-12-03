@@ -28,6 +28,10 @@ on:
         description: Build pilot packages and run game routing probes on a non-release branch
         type: boolean
         default: false
+      linux_scope_probe:
+        description: Run only the Linux game scope probe on a non-release branch
+        type: boolean
+        default: false
 
 # Least privilege by default; the release job widens it to contents: write.
 permissions:
@@ -41,6 +45,7 @@ concurrency:
 jobs:
   version:
     name: Choose version
+    if: inputs.linux_scope_probe != true
     runs-on: ubuntu-latest
     outputs:
       version: ${{ steps.pick.outputs.version }}
@@ -127,6 +132,7 @@ jobs:
 
   server-wireguard:
     name: Server WireGuard integration
+    if: inputs.linux_scope_probe != true
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
@@ -234,12 +240,6 @@ jobs:
         timeout-minutes: 5
         shell: bash
         run: sudo --preserve-env=GITHUB_ACTIONS,RUNNER_ENVIRONMENT python3 desktop/src/test/fixtures/linux-network.py
-      - name: Probe Linux game scope and fail-closed routing
-        if: inputs.windows_process_probe && github.ref != 'refs/heads/main'
-        timeout-minutes: 5
-        run: |
-          sudo apt-get install --yes nftables
-          sudo unshare --net -- python3 desktop/src/test/fixtures/linux-game-scope.py desktop/build/native/Xray-linux-64.zip
       - uses: actions/upload-artifact@v4
         with:
           name: whitegame-linux-x64
@@ -248,6 +248,7 @@ jobs:
 
   desktop-linux-current:
     name: Linux network integration on Ubuntu 26.04
+    if: inputs.linux_scope_probe != true
     runs-on: ubuntu-26.04
     timeout-minutes: 10
     steps:
@@ -260,6 +261,29 @@ jobs:
           sudo apt-get update
           sudo apt-get install --yes wireguard-tools iproute2 iputils-ping
           sudo --preserve-env=GITHUB_ACTIONS,RUNNER_ENVIRONMENT python3 desktop/src/test/fixtures/linux-network.py
+
+  linux-game-scope:
+    name: Linux game scope and fail-closed routing
+    if: (inputs.linux_scope_probe || inputs.windows_process_probe) && github.ref != 'refs/heads/main'
+    runs-on: ubuntu-26.04
+    timeout-minutes: 7
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Test cgroup routing in a disposable network namespace
+        shell: bash
+        run: |
+          set -euo pipefail
+          if ! command -v nft >/dev/null; then
+            sudo apt-get -o Acquire::Retries=1 -o Acquire::http::Timeout=20 update
+            sudo apt-get -o Acquire::Retries=1 -o Acquire::http::Timeout=20 install --yes nftables
+          fi
+          xray_version=$(sed -n 's/^xray_version=//p' desktop/package-linux.sh)
+          archive="$RUNNER_TEMP/Xray-linux-64.zip"
+          curl --fail --location --silent --show-error --max-time 90 \
+            --output "$archive" "https://github.com/XTLS/Xray-core/releases/download/v$xray_version/Xray-linux-64.zip"
+          sudo unshare --net -- python3 desktop/src/test/fixtures/linux-game-scope.py "$archive"
 
   release:
     name: Sign, tag and publish
