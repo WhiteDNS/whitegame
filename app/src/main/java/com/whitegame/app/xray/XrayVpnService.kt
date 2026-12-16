@@ -59,14 +59,15 @@ class XrayVpnService : VpnService() {
         latestStartId = startId
         when (intent?.action) {
             ACTION_CONNECT -> {
-                session = intent.getStringExtra(XrayBridge.EXTRA_SESSION)
+                val connectSession = intent.getStringExtra(XrayBridge.EXTRA_SESSION)
+                session = connectSession
                 val id = intent.getStringExtra(EXTRA_ID).orEmpty()
                 val name = intent.getStringExtra(EXTRA_NAME).orEmpty().ifBlank { "Xray" }
                 val config = intent.getStringExtra(EXTRA_CONFIG).orEmpty()
                 val dns = intent.getStringArrayListExtra(EXTRA_DNS).orEmpty()
                 val selectedApps = intent.getStringArrayListExtra(EXTRA_SELECTED_APPS)
                 startForeground(NOTIF_ID, notification(name, "Connecting…"))
-                lifecycle.execute { bringUp(startId, id, name, config, dns, selectedApps) }
+                lifecycle.execute { bringUp(startId, id, name, config, dns, selectedApps, connectSession) }
             }
             ACTION_DISCONNECT -> {
                 if (session == null) session = intent.getStringExtra(XrayBridge.EXTRA_SESSION)
@@ -77,7 +78,10 @@ class XrayVpnService : VpnService() {
         return START_NOT_STICKY
     }
 
-    private fun bringUp(startId: Int, id: String, name: String, config: String, dns: List<String>, selectedApps: List<String>?) {
+    private fun bringUp(
+        startId: Int, id: String, name: String, config: String, dns: List<String>,
+        selectedApps: List<String>?, connectSession: String?
+    ) {
         if (latestStartId != startId) return
         bringDown()
         if (latestStartId != startId) return
@@ -112,15 +116,23 @@ class XrayVpnService : VpnService() {
             return fail(startId, tr("VPN establish failed: %s", tr(e.message ?: e.javaClass.simpleName)))
         } ?: return fail(startId, "VPN permission is not granted")
 
-        var exitProbe = runCatching { XrayExitProbe(RouteProbe.freePort(), UUID.randomUUID().toString()) }.getOrNull()
+        val exitPort = runCatching { RouteProbe.freePort() }.getOrNull()
+        var exitProbe = exitPort?.let { XrayExitProbe(it, UUID.randomUUID().toString()) }
+        var udpProbePort = connectSession?.let { runCatching { RouteProbe.freePort() }.getOrNull() }
+            ?.takeUnless { it == exitPort }
         try {
             try {
-                core.startLoop(exitProbe?.attach(config) ?: config, pfd.fd)
+                val withExit = exitProbe?.attach(config) ?: config
+                val withProbes = udpProbePort?.let { XrayConfig.withUdpProbe(withExit, it, requireNotNull(connectSession)) }
+                core.startLoop(withProbes ?: withExit, pfd.fd)
             } catch (error: Exception) {
-                // The temporary probe port must not prevent the tunnel from starting.
-                if (exitProbe == null || error.message?.contains("address already in use", ignoreCase = true) != true) throw error
+                // An optional probe port must not prevent the tunnel from starting.
+                if ((exitProbe == null && udpProbePort == null) ||
+                    error.message?.contains("address already in use", ignoreCase = true) != true
+                ) throw error
                 runCatching { core.stopLoop() }
                 exitProbe = null
+                udpProbePort = null
                 core.startLoop(config, pfd.fd)
             }
         } catch (t: Throwable) {
@@ -134,17 +146,21 @@ class XrayVpnService : VpnService() {
             emit(XrayBridge.EVENT_CONNECTED) {
                 putExtra(XrayBridge.EXTRA_ID, id)
                 putStringArrayListExtra(XrayBridge.EXTRA_DNS_SERVERS, appliedDns)
+                udpProbePort?.let { putExtra(XrayBridge.EXTRA_UDP_PROBE_PORT, it) }
             }
             updateNotification(name, "Checking the path…")
         }
-        startMonitoring(startId, core, id, name, appliedDns, exitProbe)
+        startMonitoring(startId, core, id, name, appliedDns, exitProbe, udpProbePort)
     }
 
     /**
      * Counters every 2s; a real HTTPS round trip through the core every 5s. That round trip is
      * the "handshake" the controller waits for: Xray has no handshake of its own to read.
      */
-    private fun startMonitoring(startId: Int, core: CoreController, id: String, name: String, dns: ArrayList<String>, exitProbe: XrayExitProbe?) {
+    private fun startMonitoring(
+        startId: Int, core: CoreController, id: String, name: String, dns: ArrayList<String>,
+        exitProbe: XrayExitProbe?, udpProbePort: Int?
+    ) {
         var rx = 0L
         var tx = 0L
         var lastOkSec = 0L
@@ -164,6 +180,7 @@ class XrayVpnService : VpnService() {
                 emit(XrayBridge.EVENT_STATS) {
                     putExtra(XrayBridge.EXTRA_ID, id)
                     putStringArrayListExtra(XrayBridge.EXTRA_DNS_SERVERS, dns)
+                    udpProbePort?.let { putExtra(XrayBridge.EXTRA_UDP_PROBE_PORT, it) }
                     putExtra(XrayBridge.EXTRA_RX, rx)
                     putExtra(XrayBridge.EXTRA_TX, tx)
                     putExtra(XrayBridge.EXTRA_HANDSHAKE, lastOkSec)

@@ -18,11 +18,7 @@ object WireGuardProbe {
     fun forSpeedTest(config: AwgConfig): XrayConfig.Parsed {
         if (config.iface.amnezia.isNotEmpty())
             throw ConfigException("For AmneziaWG, connect the profile and run Network → Speed with WhiteGame included in the tunnel.")
-        val endpoint = config.primaryEndpoint ?: throw ConfigException("WireGuard config has no peer endpoint")
-        if (config.peers.any { it.endpoint == null })
-            throw ConfigException("The isolated WireGuard test needs an endpoint for each peer")
-        if (config.peers.map { it.reserved }.distinct().size > 1)
-            throw ConfigException("The isolated WireGuard test requires the same Reserved bytes on each peer")
+        val endpoint = isolatedEndpoint(config)
 
         val routes = config.allowedIps
         val hasIpv4 = config.iface.addresses.any { ':' !in it } &&
@@ -42,6 +38,20 @@ object WireGuardProbe {
         // gVisor uses these resolvers inside the WireGuard tunnel.
         if (config.iface.dnsServers.isNotEmpty()) settings.put("remoteDNS", JSONArray(config.iface.dnsServers))
         return probe
+    }
+
+    internal fun forUdpTest(config: AwgConfig): XrayConfig.Parsed {
+        check(config.kind == TunnelKind.WIREGUARD)
+        return outbound(config, config.peers, isolatedEndpoint(config))
+    }
+
+    private fun isolatedEndpoint(config: AwgConfig): String {
+        val endpoint = config.primaryEndpoint ?: throw ConfigException("WireGuard config has no peer endpoint")
+        if (config.peers.any { it.endpoint == null })
+            throw ConfigException("The isolated WireGuard test needs an endpoint for each peer")
+        if (config.peers.map { it.reserved }.distinct().size > 1)
+            throw ConfigException("The isolated WireGuard test requires the same Reserved bytes on each peer")
+        return endpoint
     }
 
     private fun outbound(config: AwgConfig, peers: List<AwgConfig.Peer>, endpoint: String): XrayConfig.Parsed {

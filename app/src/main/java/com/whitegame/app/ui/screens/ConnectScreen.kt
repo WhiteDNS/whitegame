@@ -15,6 +15,7 @@ import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -22,18 +23,24 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material.icons.outlined.Bolt
+import androidx.compose.material.icons.outlined.CheckCircle
 import androidx.compose.material.icons.outlined.ExpandMore
 import androidx.compose.material.icons.outlined.PowerSettingsNew
 import androidx.compose.material3.Icon
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.TextButton
 import com.whitegame.app.ui.components.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -41,21 +48,27 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
 import com.whitegame.app.connection.RelayPath
 import com.whitegame.app.connection.SavedTunnel
+import com.whitegame.app.connection.TunnelKind
 import com.whitegame.app.connection.WhiteGameVpnService
 import com.whitegame.app.model.TunnelState
+import com.whitegame.app.network.UdpRouteProbe
 import com.whitegame.app.ui.components.DataRow
 import com.whitegame.app.ui.components.EmptyState
+import com.whitegame.app.ui.components.Field
 import com.whitegame.app.ui.components.Hairline
 import com.whitegame.app.ui.components.Instrument
 import com.whitegame.app.ui.components.LatencyTrace
@@ -71,6 +84,8 @@ import com.whitegame.app.ui.components.ToggleRow
 import com.whitegame.app.ui.components.TraceMode
 import com.whitegame.app.ui.components.VSpace
 import com.whitegame.app.ui.components.rememberTraceHistory
+import com.whitegame.app.ui.theme.Accent
+import com.whitegame.app.ui.theme.AccentSoft
 import com.whitegame.app.ui.theme.Inset
 import com.whitegame.app.ui.theme.Line
 import com.whitegame.app.ui.theme.LocalAnimationsEnabled
@@ -85,6 +100,7 @@ import kotlinx.coroutines.delay
 import com.whitegame.app.i18n.Tr
 import com.whitegame.app.i18n.tr
 import java.util.Locale
+import java.net.InetSocketAddress
 
 @Composable
 fun ConnectScreen(
@@ -159,7 +175,7 @@ fun ConnectScreen(
             TunnelSelector(
                 selected = vm.selected,
                 count = vm.tunnels.size,
-                onClick = { pickerOpen = !pickerOpen }
+                onClick = { if (!vm.rankingRoutes) pickerOpen = !pickerOpen }
             )
             AnimatedVisibility(
                 visible = pickerOpen,
@@ -196,6 +212,7 @@ fun ConnectScreen(
             )
         }
 
+        UdpRouteComparison(vm)
         VSpace(Space.xl)
         SectionHeader("Network optimizer", "Measure first, then choose a route")
         VSpace(Space.sm)
@@ -221,6 +238,142 @@ fun ConnectScreen(
         SessionRows(vm)
 
         VSpace(LocalNavClearance.current)
+    }
+}
+
+@Composable
+private fun UdpRouteComparison(vm: ConnectionViewModel) {
+    var input by rememberSaveable { mutableStateOf("") }
+    val profile = if (vm.state.isLive) vm.activeTunnel ?: vm.selected else vm.selected
+    if (profile == null || (profile.kind != TunnelKind.WIREGUARD && !profile.isXray)) return
+    val target = remember(input) {
+        UdpRouteProbe.endpoint(input)?.takeUnless { it.address.isLoopbackAddress || it.address.isLinkLocalAddress }
+    }
+    val comparison = vm.udpComparison?.takeIf { it.profileId == profile.id && it.target == target }
+    val busy = vm.testingUdpComparison || vm.rankingRoutes
+    val connected = vm.isConnected
+
+    VSpace(Space.xl)
+    RowGroup {
+        Column(Modifier.padding(Space.lg), verticalArrangement = Arrangement.spacedBy(Space.sm)) {
+            SectionHeader(
+                if (profile.isXray) "Compare Xray routes" else "Compare WireGuard routes",
+                "Test the same STUN destination before and after connecting. Keep the same Wi-Fi or mobile connection."
+            )
+            Field("STUN IP and port", input, { input = it }, placeholder = "192.0.2.1:3478", mono = true, enabled = !busy)
+            Text("Use a STUN server you trust. The server can see the IP used by this route.", style = Type.small, color = Trace3)
+            SecondaryButton(
+                if (connected) "Measure tunnel route" else "Measure direct route",
+                onClick = { target?.let(vm::measureUdpComparison) },
+                enabled = !busy && target != null && (if (connected) comparison != null else !vm.state.isLive),
+                loading = vm.testingUdpComparison,
+                modifier = Modifier.fillMaxWidth()
+            )
+            if (!busy && connected && comparison == null) {
+                Notice("Disconnect and measure the direct route first.")
+            } else if (!busy && !vm.state.isLive && comparison != null && comparison.tunneled == null) {
+                Notice(if (profile.isXray) "Connect this Xray profile, then measure the tunnel route."
+                    else "Connect this WireGuard profile, then measure the tunnel route.")
+            }
+            vm.udpComparisonError?.let { Notice(it, emphasis = true) }
+
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(Space.sm)) {
+                UdpComparisonColumn("Direct route", comparison?.direct, Modifier.weight(1f))
+                UdpComparisonColumn("Tunnel route", comparison?.tunneled, Modifier.weight(1f))
+            }
+            Text("UDP measurements to the test destination. In-game ping may differ.", style = Type.small, color = Trace3)
+            if (vm.canRankRoutes) UdpRouteRankingControls(vm, target)
+        }
+    }
+}
+
+@Composable
+private fun UdpRouteRankingControls(vm: ConnectionViewModel, target: InetSocketAddress?) {
+    var picks by rememberSaveable { mutableStateOf(arrayListOf<String>()) }
+    var choosing by rememberSaveable { mutableStateOf(false) }
+    val profiles = vm.tunnels.filter { it.kind == TunnelKind.WIREGUARD || it.isXray }
+    val chosen = profiles.filter { it.id in picks }
+    val idle = !vm.state.isLive && !vm.testingUdpComparison && !vm.rankingRoutes
+
+    Hairline(inset = 0.dp)
+    SectionHeader("Compare saved routes", "Two UDP rounds per route. Disconnect before starting.")
+    Text("The comparison tests profiles temporarily and leaves your VPN disconnected.", color = Trace3, style = Type.small)
+    SecondaryButton("Choose up to two profiles", { choosing = true }, enabled = idle, modifier = Modifier.fillMaxWidth())
+    if (chosen.isNotEmpty()) Text(chosen.joinToString(" · ") { it.name }, color = Trace2, style = Type.small)
+    if (choosing) {
+        AlertDialog(
+            onDismissRequest = { choosing = false },
+            title = { Text("Choose up to two profiles") },
+            text = {
+                LazyColumn(Modifier.heightIn(max = 320.dp)) {
+                    items(profiles, key = { it.id }) { profile ->
+                        val checked = chosen.any { it.id == profile.id }
+                        ToggleRow(profile.name, profile.kind.label, checked, {
+                            picks = ArrayList(if (checked) chosen.map { it.id } - profile.id
+                                else chosen.map { it.id } + profile.id)
+                        }, enabled = checked || chosen.size < 2)
+                    }
+                }
+            },
+            confirmButton = { TextButton(onClick = { choosing = false }) { Text("Done") } }
+        )
+    }
+    if (vm.rankingRoutes) {
+        Text("Measuring routes…", color = Trace2, style = Type.small)
+        SecondaryButton("Cancel comparison", vm::cancelRouteRanking, modifier = Modifier.fillMaxWidth())
+    } else {
+        SecondaryButton("Compare routes", {
+            target?.let { vm.rankUdpRoutes(it, chosen.map { profile -> profile.id }) }
+        }, enabled = idle && target != null && chosen.isNotEmpty(), modifier = Modifier.fillMaxWidth())
+    }
+    vm.routeRankingError?.let { Notice(it, emphasis = true) }
+    vm.routeRanking?.takeIf { it.target == target }?.let { ranking ->
+        val recommended = ranking.recommended
+        if (recommended == null) Notice("No route had enough UDP replies to recommend.")
+        else {
+            Row(
+                Modifier.fillMaxWidth()
+                    .clip(Shapes.inset)
+                    .background(AccentSoft)
+                    .border(1.dp, Accent, Shapes.inset)
+                    .padding(Space.lg),
+                horizontalArrangement = Arrangement.spacedBy(Space.md),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Icon(Icons.Outlined.CheckCircle, contentDescription = null, tint = Accent)
+                Column(Modifier.weight(1f)) {
+                    Text("Recommended route", color = Trace2, style = Type.subtitle, modifier = Modifier.semantics { heading() })
+                    Text(recommended.name, color = Trace, style = Type.title)
+                }
+            }
+            Text("Sorted by reply loss, then median latency and jitter.", color = Trace3, style = Type.small)
+        }
+        ranking.ranked.forEach { route ->
+            Hairline(inset = 0.dp)
+            Text(route.name, color = Trace, style = Type.body)
+            if (route.attempts == 0) {
+                Text("Could not test this profile.", color = Trace2, style = Type.small)
+            } else {
+                val median = route.median?.let { tr("%s ms", it) } ?: "—"
+                val jitter = route.jitter?.let { tr("%s ms", it) } ?: "—"
+                Text(tr("UDP median: %s", median) + " · " + tr("Jitter: %s", jitter), color = Trace2, style = Type.small)
+                Text(tr("UDP reply loss: %s", "${route.loss}%") + " · " + tr("%s of %s", route.successful, route.attempts),
+                    color = Trace2, style = Type.small)
+                if (!route.canRecommend) Text("Not enough data", color = Trace3, style = Type.small)
+            }
+        }
+    }
+}
+
+@Composable
+private fun UdpComparisonColumn(label: String, result: UdpRouteProbe.Result?, modifier: Modifier) {
+    fun ms(value: Long?) = value?.let { tr("%s ms", it) } ?: "—"
+
+    Column(modifier, verticalArrangement = Arrangement.spacedBy(Space.xs)) {
+        Text(label, color = Trace, style = Type.body)
+        Text(tr("UDP ping: %s", ms(result?.stats?.latencyMs)), color = Trace2, style = Type.small)
+        Text(tr("Jitter: %s", ms(result?.stats?.jitterMs)), color = Trace2, style = Type.small)
+        Text(tr("UDP reply loss: %s", result?.let { "${it.lossPercent}%" } ?: "—"), color = Trace2, style = Type.small)
     }
 }
 
@@ -386,7 +539,7 @@ private fun ConnectControl(vm: ConnectionViewModel, vpnLauncher: () -> Unit) {
             text = "Connect",
             onClick = vpnLauncher,
             icon = Icons.Outlined.Bolt,
-            enabled = vm.selectedId != null && vm.engineAvailable,
+            enabled = vm.selectedId != null && vm.engineAvailable && !vm.rankingRoutes,
             modifier = Modifier.fillMaxWidth(),
             height = 56.dp
         )

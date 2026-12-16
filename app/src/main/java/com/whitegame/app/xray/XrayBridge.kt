@@ -19,6 +19,8 @@ import com.whitegame.app.connection.TunnelStats
 import com.whitegame.app.i18n.tr
 import com.whitegame.app.network.RouteProbe
 import com.whitegame.app.network.PublicIp
+import com.whitegame.app.network.UdpRouteProbe
+import com.whitegame.app.network.UdpRouteRanking
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
@@ -29,6 +31,8 @@ import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import java.util.UUID
+import java.io.IOException
+import java.net.InetSocketAddress
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicLong
 
@@ -57,6 +61,7 @@ object XrayBridge {
     const val EXTRA_EXIT_IP = "exit_ip"
     const val EXTRA_EXIT_COUNTRY = "exit_country"
     const val EXTRA_DNS_SERVERS = "dns_servers"
+    const val EXTRA_UDP_PROBE_PORT = "udp_probe_port"
 
     /** The bundled core targets Android 7.0+. */
     val isSupported: Boolean get() = Build.VERSION.SDK_INT >= 24
@@ -77,6 +82,7 @@ object XrayBridge {
     private var registered = false
     private var canRecover = true
     private var session: String? = null
+    private var udpProbePort: Int? = null
     private var stopPending: Boolean? = null
     private var serviceWatcher: ServiceConnection? = null
     private var lastRx = 0L
@@ -148,6 +154,7 @@ object XrayBridge {
 
     private fun reportConnected(context: Context, intent: Intent, recovered: Boolean) {
         session = intent.getStringExtra(EXTRA_SESSION)
+        udpProbePort = intent.getIntExtra(EXTRA_UDP_PROBE_PORT, 0).takeIf { it in 1..65535 }
         canRecover = false
         isRunning = true
         lastError = ""
@@ -195,6 +202,7 @@ object XrayBridge {
     private fun clearSession(context: Context) {
         stopWatching(context)
         session = null
+        udpProbePort = null
         canRecover = false
         stopPending = null
         isRunning = false
@@ -221,6 +229,31 @@ object XrayBridge {
         clearSession(context.applicationContext)
         lastError = ""
         session = nextSession
+    }
+
+    internal suspend fun measureUdp(target: InetSocketAddress): UdpRouteProbe.Result? {
+        val probeSession = session ?: return null
+        val port = udpProbePort ?: return null
+        if (!isRunning || stopPending != null) return null
+        val result = UdpRouteProbe.measure(target, proxyPort = port,
+            proxyAuth = XrayConfig.UDP_PROBE_USER to probeSession)
+        if (session != probeSession || stopPending != null) throw IOException()
+        return result
+    }
+
+    internal suspend fun compareUdp(
+        context: Context, parsed: XrayConfig.Parsed, target: InetSocketAddress, fragment: Boolean
+    ): List<UdpRouteProbe.Result> {
+        check(isSupported) { UNSUPPORTED }
+        val port = withContext(Dispatchers.IO) { RouteProbe.freePort() }
+        val password = UUID.randomUUID().toString()
+        val config = XrayConfig.isolatedUdpConfig(parsed, target, port, password, fragment)
+        return withSocksConfig(context, config) { error ->
+            check(error == null) { error.orEmpty() }
+            List(UdpRouteRanking.ROUNDS) {
+                UdpRouteProbe.measure(target, proxyPort = port, proxyAuth = XrayConfig.UDP_PROBE_USER to password)
+            }
+        }
     }
 
     fun disconnect(context: Context, user: Boolean) {

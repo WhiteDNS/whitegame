@@ -9,6 +9,7 @@ import android.net.VpnService
 import android.os.Build
 import com.whitegame.app.model.TunnelState
 import com.whitegame.app.xray.XrayBridge
+import com.whitegame.app.xray.XrayConfig
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -454,6 +455,13 @@ class TunnelController @Inject constructor(
     private fun preferredPath(id: String): String? {
         relayOf(id) ?: return null
         return RelayPath.preferred(pathMs(id, RelayPath.DIRECT), pathMs(id, RelayPath.RELAY))
+    }
+
+    internal fun wireGuardUdpProbe(tunnel: SavedTunnel): XrayConfig.Parsed {
+        check(tunnel.kind == TunnelKind.WIREGUARD)
+        val config = tunnel.parse()
+        val relay = relayOf(tunnel.id)?.takeIf { preferredPath(tunnel.id) == RelayPath.RELAY }
+        return WireGuardProbe.forUdpTest(relay?.let { RelayPath.apply(config, it) } ?: config)
     }
 
     /** The other path of a relayed tunnel, if it has not been tried since Connect. */

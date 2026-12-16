@@ -3,6 +3,9 @@ package com.whitegame.app.viewmodel
 import android.app.Activity
 import android.content.Context
 import android.content.Intent
+import android.net.ConnectivityManager
+import android.net.Network
+import android.net.NetworkCapabilities
 import androidx.activity.result.ActivityResultLauncher
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -31,12 +34,16 @@ import com.whitegame.app.model.SubNode
 import com.whitegame.app.model.TunnelState
 import com.whitegame.app.network.NetworkProber
 import com.whitegame.app.network.PublicIp
+import com.whitegame.app.network.UdpRouteProbe
+import com.whitegame.app.network.UdpRouteRanking
+import com.whitegame.app.network.UdpRouteResult
 import com.whitegame.app.xray.XrayBridge
 import com.whitegame.app.xray.XrayConfig
 import dagger.hilt.android.lifecycle.HiltViewModel
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.flow.collectLatest
@@ -45,6 +52,8 @@ import kotlinx.coroutines.withContext
 import kotlinx.coroutines.sync.withPermit
 import javax.inject.Inject
 import com.whitegame.app.i18n.tr
+import java.io.IOException
+import java.net.InetSocketAddress
 
 @HiltViewModel
 class ConnectionViewModel @Inject constructor(
@@ -107,6 +116,28 @@ class ConnectionViewModel @Inject constructor(
     var testingPaths by mutableStateOf(false)
         private set
 
+    data class UdpComparison(
+        val profileId: String,
+        val target: InetSocketAddress,
+        val direct: UdpRouteProbe.Result,
+        val tunneled: UdpRouteProbe.Result? = null
+    )
+
+    var udpComparison by mutableStateOf<UdpComparison?>(null)
+        private set
+    var testingUdpComparison by mutableStateOf(false)
+        private set
+    var udpComparisonError by mutableStateOf<String?>(null)
+        private set
+    internal var routeRanking by mutableStateOf<UdpRouteRanking?>(null)
+        private set
+    var rankingRoutes by mutableStateOf(false)
+        private set
+    var routeRankingError by mutableStateOf<String?>(null)
+        private set
+    private var routeRankingJob: Job? = null
+    val canRankRoutes: Boolean get() = XrayBridge.isSupported
+
     // ---- editor / import ----
     var editorMessage by mutableStateOf("")
         private set
@@ -154,7 +185,15 @@ class ConnectionViewModel @Inject constructor(
     init {
         viewModelScope.launch { store.tunnels.collectLatest { tunnels = it } }
         viewModelScope.launch { store.selectedId.collectLatest { selectedId = it } }
-        viewModelScope.launch { tunnel.state.collectLatest { state = it } }
+        viewModelScope.launch {
+            tunnel.state.collectLatest {
+                state = it
+                if (it.isLive && rankingRoutes) {
+                    routeRankingError = "The route changed during the test. Try again."
+                    cancelRouteRanking()
+                }
+            }
+        }
         viewModelScope.launch { tunnel.status.collectLatest { statusLine = it } }
         viewModelScope.launch { tunnel.error.collectLatest { errorText = it } }
         viewModelScope.launch { tunnel.activeTunnel.collectLatest { activeTunnel = it } }
@@ -194,6 +233,122 @@ class ConnectionViewModel @Inject constructor(
     // ---------- tunnel actions ----------
 
     fun select(id: String) = store.select(id)
+
+    fun measureUdpComparison(target: InetSocketAddress) {
+        val currentState = tunnel.state.value
+        val throughTunnel = currentState == TunnelState.CONNECTED
+        if (testingUdpComparison || rankingRoutes || (currentState.isLive && !throughTunnel)) return
+        val profile = (if (throughTunnel) tunnel.activeTunnel.value else store.find(store.selectedId.value))
+            ?.takeIf { it.kind == TunnelKind.WIREGUARD || it.isXray } ?: return
+        val throughXray = throughTunnel && profile.isXray
+        val baseline = udpComparison?.takeIf { it.profileId == profile.id && it.target == target }
+        if (throughTunnel && baseline == null) return
+        udpComparison = if (throughTunnel) baseline?.copy(tunneled = null) else null
+        udpComparisonError = null
+        testingUdpComparison = true
+        viewModelScope.launch {
+            try {
+                val session = tunnel.connectedSince.value
+                val result = if (throughXray) {
+                    XrayBridge.measureUdp(target) ?: run {
+                        udpComparisonError = "The Xray UDP probe is unavailable. Reconnect and try again."
+                        return@launch
+                    }
+                } else {
+                    val network = udpTestNetwork(target, throughTunnel)
+                    if (network == null) {
+                        udpComparisonError = if (throughTunnel) "The active tunnel cannot carry this UDP test."
+                            else "A direct network is required. Disconnect any VPN and try again."
+                        return@launch
+                    }
+                    val measurement = UdpRouteProbe.measure(target, bindSocket = { network.bindSocket(it) })
+                    if (udpTestNetwork(target, throughTunnel) != network) {
+                        udpComparisonError = "The route changed during the test. Try again."
+                        return@launch
+                    }
+                    measurement
+                }
+                if (tunnel.connectedSince.value != session || tunnel.state.value != currentState ||
+                    (throughTunnel && tunnel.activeTunnel.value?.id != profile.id)
+                ) {
+                    udpComparisonError = "The route changed during the test. Try again."
+                    return@launch
+                }
+                // shortcut: ask the user to keep the access network unchanged, until we can verify it across VPN startup.
+                udpComparison = if (throughTunnel) baseline?.copy(tunneled = result)
+                    else UdpComparison(profile.id, target, direct = result)
+            } catch (_: IOException) {
+                udpComparisonError = "Could not start the UDP test."
+            } catch (_: SecurityException) {
+                udpComparisonError = "Could not start the UDP test."
+            } finally {
+                testingUdpComparison = false
+            }
+        }
+    }
+
+    private fun udpTestNetwork(target: InetSocketAddress, throughTunnel: Boolean): Network? {
+        val manager = context.getSystemService(ConnectivityManager::class.java) ?: return null
+        val network = manager.activeNetwork ?: return null
+        val capabilities = manager.getNetworkCapabilities(network) ?: return null
+        if (capabilities.hasTransport(NetworkCapabilities.TRANSPORT_VPN) != throughTunnel) return null
+        return network.takeIf { manager.getLinkProperties(it)?.routes?.any { route ->
+            route.matches(target.address)
+        } == true }
+    }
+
+    fun rankUdpRoutes(target: InetSocketAddress, profileIds: List<String>) {
+        if (!canRankRoutes || rankingRoutes || testingUdpComparison || tunnel.state.value.isLive ||
+            pendingConnectId != null || pendingSystemDns || profileIds.size !in 1..2
+        ) return
+        val profiles = profileIds.distinct().mapNotNull { store.find(it) }
+        if (profiles.size != profileIds.size || profiles.any { it.kind != TunnelKind.WIREGUARD && !it.isXray }) return
+        rankingRoutes = true
+        routeRanking = null
+        routeRankingError = null
+        routeRankingJob = viewModelScope.launch {
+            try {
+                val network = udpTestNetwork(target, throughTunnel = false)
+                if (network == null) {
+                    routeRankingError = "A direct network is required. Disconnect any VPN and try again."
+                    return@launch
+                }
+                fun sameNetwork() = !tunnel.state.value.isLive && udpTestNetwork(target, throughTunnel = false) == network
+                val direct = List(UdpRouteRanking.ROUNDS) {
+                    UdpRouteProbe.measure(target, bindSocket = { network.bindSocket(it) })
+                }
+                val routes = mutableListOf(UdpRouteResult("Direct route", direct))
+                val fragment = tunnel.tlsFragment.value
+                for (profile in profiles) {
+                    if (!sameNetwork()) break
+                    val rounds = try {
+                        val outbound = if (profile.isXray) profile.parseXray() else tunnel.wireGuardUdpProbe(profile)
+                        XrayBridge.compareUdp(context, outbound, target, fragment)
+                    } catch (cancelled: CancellationException) {
+                        throw cancelled
+                    } catch (_: Exception) {
+                        emptyList()
+                    }
+                    routes += UdpRouteResult(profile.name, rounds)
+                }
+                if (routes.size != profiles.size + 1 || !sameNetwork()) {
+                    routeRankingError = "The route changed during the test. Try again."
+                } else {
+                    routeRanking = UdpRouteRanking(target, routes)
+                }
+            } catch (_: IOException) {
+                routeRankingError = "Could not start the UDP test."
+            } catch (_: SecurityException) {
+                routeRankingError = "Could not start the UDP test."
+            } finally {
+                rankingRoutes = false
+            }
+        }
+    }
+
+    fun cancelRouteRanking() {
+        routeRankingJob?.cancel()
+    }
 
     fun updateKillSwitch(v: Boolean) = tunnel.setKillSwitch(v)
     fun updateAutoReconnect(v: Boolean) = tunnel.setAutoReconnect(v)

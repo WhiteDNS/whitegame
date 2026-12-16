@@ -2,6 +2,41 @@ package com.whitegame.app.i18n
 
 /** Persian for the Android screens and view models. */
 internal val PERSIAN_ANDROID: Map<String, String> = mapOf(
+    "Compare WireGuard routes" to "مقایسهٔ مسیرهای وایرگارد",
+    "Compare Xray routes" to "مقایسهٔ مسیرهای ایکس‌ری",
+    "Compare saved routes" to "مقایسهٔ مسیرهای ذخیره‌شده",
+    "Two UDP rounds per route. Disconnect before starting." to "هر مسیر در دو دور با UDP سنجیده می‌شود. قبل از شروع، اتصال را قطع کنید.",
+    "The comparison tests profiles temporarily and leaves your VPN disconnected." to
+        "پروفایل‌ها موقتاً آزموده می‌شوند و اتصال VPN قطع می‌ماند.",
+    "Choose up to two profiles" to "حداکثر دو پروفایل انتخاب کنید",
+    "Done" to "تأیید",
+    "Measuring routes…" to "در حال سنجش مسیرها…",
+    "Cancel comparison" to "لغو مقایسه",
+    "No route had enough UDP replies to recommend." to "هیچ مسیری پاسخ کافی برای پیشنهاد نداشت.",
+    "Recommended route" to "مسیر پیشنهادی",
+    "Sorted by reply loss, then median latency and jitter." to "ترتیب بر اساس افت پاسخ، سپس میانهٔ تأخیر و نوسان است.",
+    "Could not test this profile." to "آزمون این پروفایل ممکن نبود.",
+    "UDP median: %s" to "میانهٔ تأخیر UDP: %s",
+    "Not enough data" to "دادهٔ ناکافی",
+    "Test the same STUN destination before and after connecting. Keep the same Wi-Fi or mobile connection." to
+        "قبل و بعد از اتصال، همان مقصد STUN را بسنجید. در هر دو آزمون از یک شبکهٔ وای‌فای یا موبایل استفاده کنید.",
+    "Measure tunnel route" to "سنجش مسیر تونل",
+    "Measure direct route" to "سنجش مسیر مستقیم",
+    "Disconnect and measure the direct route first." to "ابتدا اتصال را قطع کنید و مسیر مستقیم را بسنجید.",
+    "Connect this WireGuard profile, then measure the tunnel route." to "این پروفایل وایرگارد را وصل کنید و سپس مسیر تونل را بسنجید.",
+    "Connect this Xray profile, then measure the tunnel route." to "این پروفایل ایکس‌ری را وصل کنید و سپس مسیر تونل را بسنجید.",
+    "Direct route" to "مسیر مستقیم",
+    "Tunnel route" to "مسیر تونل",
+    "UDP ping: %s" to "پینگ UDP: %s",
+    "UDP reply loss: %s" to "افت پاسخ UDP: %s",
+    "UDP measurements to the test destination. In-game ping may differ." to
+        "این اعداد برای مقصد آزمایشی‌اند. پینگ داخل بازی ممکن است متفاوت باشد.",
+    "The active tunnel cannot carry this UDP test." to "تونل فعال نمی‌تواند ترافیک این آزمون را عبور دهد.",
+    "The Xray UDP probe is unavailable. Reconnect and try again." to
+        "آزمون UDP ایکس‌ری در دسترس نیست. دوباره وصل شوید و امتحان کنید.",
+    "A direct network is required. Disconnect any VPN and try again." to "مسیر مستقیم در دسترس نیست. وی‌پی‌ان را قطع کنید و دوباره امتحان کنید.",
+    "The route changed during the test. Try again." to "مسیر در حین آزمون تغییر کرد. دوباره امتحان کنید.",
+
     // Navigation and headers
     "Connect" to "اتصال",
     "Tunnels" to "تونل‌ها",

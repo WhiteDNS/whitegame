@@ -56,15 +56,22 @@ object UdpRouteProbe {
         InetSocketAddress(address, uri.port)
     }.getOrNull()
 
-    suspend fun measure(target: InetSocketAddress, proxyPort: Int? = null): Result = withContext(Dispatchers.IO) {
+    suspend fun measure(
+        target: InetSocketAddress,
+        proxyPort: Int? = null,
+        bindSocket: ((DatagramSocket) -> Unit)? = null,
+        proxyAuth: Pair<String, String>? = null
+    ): Result = withContext(Dispatchers.IO) {
         require(!target.isUnresolved)
+        require(proxyAuth == null || proxyPort != null)
         Socket().use { control ->
             DatagramSocket(null).use { socket ->
                 val header = if (proxyPort != null) {
                     socket.bind(InetSocketAddress(loopback, 0))
-                    socket.connect(associate(control, proxyPort, socket.localPort))
+                    socket.connect(associate(control, proxyPort, socket.localPort, proxyAuth))
                     socksHeader(target)
                 } else {
+                    bindSocket?.invoke(socket)
                     socket.connect(target)
                     byteArrayOf()
                 }
@@ -140,13 +147,25 @@ object UdpRouteProbe {
             .put(address).putShort(target.port.toShort()).array()
     }
 
-    private fun associate(control: Socket, port: Int, localPort: Int): InetSocketAddress {
+    private fun associate(
+        control: Socket, port: Int, localPort: Int, auth: Pair<String, String>?
+    ): InetSocketAddress {
         control.connect(InetSocketAddress(loopback, port), 1000)
         control.soTimeout = 1000
         val input = control.getInputStream()
         val out = control.getOutputStream()
-        out.write(byteArrayOf(5, 1, 0))
-        if (!input.exact(2).contentEquals(byteArrayOf(5, 0))) throw IOException()
+        val method: Byte = if (auth == null) 0 else 2
+        out.write(byteArrayOf(5, 1, method))
+        if (!input.exact(2).contentEquals(byteArrayOf(5, method))) throw IOException()
+        if (auth != null) {
+            val (user, password) = auth
+            val userBytes = user.toByteArray()
+            val passwordBytes = password.toByteArray()
+            require(userBytes.size in 1..255 && passwordBytes.size in 1..255)
+            out.write(byteArrayOf(1, userBytes.size.toByte()) + userBytes +
+                byteArrayOf(passwordBytes.size.toByte()) + passwordBytes)
+            if (!input.exact(2).contentEquals(byteArrayOf(1, 0))) throw IOException()
+        }
         val endpoint = socksHeader(InetSocketAddress(loopback, localPort))
         out.write(byteArrayOf(5, 3, 0) + endpoint.copyOfRange(3, endpoint.size))
         if (!input.exact(4).contentEquals(byteArrayOf(5, 0, 0, 1))) throw IOException()

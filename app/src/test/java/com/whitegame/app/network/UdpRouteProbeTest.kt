@@ -4,6 +4,9 @@ import java.net.DatagramPacket
 import java.net.DatagramSocket
 import java.net.InetAddress
 import java.net.InetSocketAddress
+import java.net.ServerSocket
+import java.net.SocketException
+import java.io.DataInputStream
 import java.nio.ByteBuffer
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
@@ -11,6 +14,7 @@ import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class UdpRouteProbeTest {
@@ -51,7 +55,10 @@ class UdpRouteProbeTest {
                         server.send(DatagramPacket(payload, payload.size, request.socketAddress))
                     }
                 }
-                val result = UdpRouteProbe.measure(InetSocketAddress(local, server.localPort))
+                val result = UdpRouteProbe.measure(InetSocketAddress(local, server.localPort), bindSocket = { socket ->
+                    assertFalse(socket.isConnected)
+                    socket.bind(InetSocketAddress(local, 0))
+                })
                 peer.get(4, TimeUnit.SECONDS)
                 assertNull(result.samples[3])
                 assertEquals(7, result.stats.successful)
@@ -61,6 +68,57 @@ class UdpRouteProbeTest {
                 assertFalse(report.contains(requireNotNull(local.hostAddress)))
             } finally {
                 executor.shutdownNow()
+            }
+        }
+    }
+
+    @Test fun unsuccessfulNetworkBindingIsNotRetriedOnTheDefaultRoute() = runBlocking {
+        val target = InetSocketAddress(InetAddress.getLoopbackAddress(), 3478)
+        val failure = runCatching {
+            UdpRouteProbe.measure(target, bindSocket = { throw SocketException("network disconnected") })
+        }.exceptionOrNull()
+        assertTrue(failure is SocketException)
+    }
+
+    @Test fun udpAssociateAuthenticatesAndKeepsTheRequestedDestination() = runBlocking {
+        val local = InetAddress.getByName("127.0.0.1")
+        val target = InetSocketAddress(InetAddress.getByName("192.0.2.1"), 3478)
+        val header = byteArrayOf(0, 0, 0, 1, 192.toByte(), 0, 2, 1, 13, 150.toByte())
+        ServerSocket(0, 1, local).use { server ->
+            DatagramSocket(0, local).use { relay ->
+                server.soTimeout = 4_000
+                relay.soTimeout = 4_000
+                val executor = Executors.newSingleThreadExecutor()
+                try {
+                    val peer = executor.submit {
+                        server.accept().use { control ->
+                            control.soTimeout = 4_000
+                            val input = DataInputStream(control.getInputStream())
+                            val output = control.getOutputStream()
+                            assertEquals(listOf<Byte>(5, 1, 2), ByteArray(3).also(input::readFully).toList())
+                            output.write(byteArrayOf(5, 2))
+                            val auth = byteArrayOf(1, 4) + "test".toByteArray() + byteArrayOf(6) + "secret".toByteArray()
+                            assertEquals(auth.toList(), ByteArray(auth.size).also(input::readFully).toList())
+                            output.write(byteArrayOf(1, 0))
+                            val associate = ByteArray(10).also(input::readFully)
+                            assertEquals(3, associate[1].toInt())
+                            output.write(ByteBuffer.allocate(10).put(byteArrayOf(5, 0, 0, 1))
+                                .put(local.address).putShort(relay.localPort.toShort()).array())
+                            repeat(8) {
+                                val request = DatagramPacket(ByteArray(64), 64)
+                                relay.receive(request)
+                                assertEquals(header.toList(), request.data.copyOf(header.size).toList())
+                                val reply = header + response(request.data.copyOfRange(18, 30), local)
+                                relay.send(DatagramPacket(reply, reply.size, request.socketAddress))
+                            }
+                        }
+                    }
+                    val result = UdpRouteProbe.measure(target, proxyPort = server.localPort, proxyAuth = "test" to "secret")
+                    peer.get(4, TimeUnit.SECONDS)
+                    assertEquals(8, result.stats.successful)
+                } finally {
+                    executor.shutdownNow()
+                }
             }
         }
     }

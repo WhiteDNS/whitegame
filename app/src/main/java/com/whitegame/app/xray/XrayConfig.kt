@@ -3,6 +3,7 @@ package com.whitegame.app.xray
 import com.whitegame.app.connection.ConfigException
 import org.json.JSONArray
 import org.json.JSONObject
+import java.net.InetSocketAddress
 import java.net.URLDecoder
 import kotlin.io.encoding.Base64
 import kotlin.io.encoding.ExperimentalEncodingApi
@@ -107,6 +108,43 @@ object XrayConfig {
     }
 
     private const val FRAGMENT_TAG = "fragment"
+    internal const val UDP_PROBE_USER = "whitegame-udp"
+
+    internal fun withUdpProbe(
+        config: String, port: Int, password: String, target: InetSocketAddress? = null
+    ): String {
+        val tag = "udp-probe"
+        val root = JSONObject(config)
+        root.getJSONArray("inbounds").put(JSONObject()
+            .put("tag", tag).put("listen", "127.0.0.1").put("port", port).put("protocol", "socks")
+            .put("settings", JSONObject().put("auth", "password").put("udp", true)
+                .put("accounts", JSONArray().put(JSONObject().put("user", UDP_PROBE_USER).put("pass", password)))))
+        fun rule(outbound: String) = JSONObject().put("type", "field")
+            .put("inboundTag", JSONArray().put(tag)).put("outboundTag", outbound)
+        val routing = root.getJSONObject("routing")
+        val original = routing.getJSONArray("rules")
+        // Block the addresses the TUN would bypass, and stop all other probe traffic from falling through.
+        val permitted = rule("proxy").put("network", "udp").put("user", JSONArray().put(UDP_PROBE_USER))
+        if (target != null) permitted.put("ip", JSONArray().put(target.address.hostAddress)).put("port", target.port)
+        val rules = JSONArray()
+            .put(rule("block").put("ip", JSONArray(PRIVATE_CIDRS)))
+            .put(permitted)
+            .put(rule("block"))
+        for (i in 0 until original.length()) rules.put(original.get(i))
+        routing.put("rules", rules)
+        return root.toString()
+    }
+
+    internal fun isolatedUdpConfig(
+        parsed: Parsed, target: InetSocketAddress, port: Int, password: String, fragment: Boolean
+    ): String {
+        val config = JSONObject().put("inbounds", JSONArray())
+            .put("outbounds", JSONArray().put(parsed.outbound.withTag("proxy"))
+                .put(JSONObject().put("tag", "block").put("protocol", "blackhole")))
+            .put("routing", JSONObject().put("rules", JSONArray()))
+            .toString()
+        return withUdpProbe(if (fragment) withTlsFragment(config) else config, port, password, target)
+    }
 
     fun tunConfig(p: Parsed, dns: List<String>, mtu: Int = 1500, fragment: Boolean = false): String =
         tunConfigPlain(p, dns, mtu).let { if (fragment) withTlsFragment(it) else it }
